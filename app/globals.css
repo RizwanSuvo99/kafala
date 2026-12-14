@@ -1,0 +1,17 @@
+@import "tailwindcss";
+@theme {
+  --color-brand-50: #eef6f2;
+  --color-brand-600: #0f7a52;
+  --color-brand-700: #0d6343;
+  --color-brand-800: #0b4d36;
+  --color-brand-900: #073626;
+  --color-gold-300: #e3c77a;
+  --color-gold-500: #c4a045;
+  --color-gold-600: #b08a26;
+  --color-gold-800: #7a5d12;
+  --font-sans: "IBM Plex Sans", "IBM Plex Sans Arabic", system-ui, sans-serif;
+}
+:root { color-scheme: light; }
+body { background: #ffffff; color: #1c2420; font-family: var(--font-sans); }
+:focus-visible { outline: 2px solid var(--color-gold-600); outline-offset: 2px; }
+th { text-align: start; }

@@ -39,6 +39,21 @@ function normalise(value: unknown): unknown {
   return value;
 }
 
+/** Deep copy without any key that looks sensitive (defence in depth for hand-built `changes`). */
+export function scrub(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(scrub);
+  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Prisma.Decimal) return value.toString();
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (!SENSITIVE.test(k)) out[k] = scrub(v);
+    }
+    return out;
+  }
+  return value;
+}
+
 /** Changed fields only, as `{ field: { from, to } }`; sensitive keys are dropped. */
 export function diff(
   before: Record<string, unknown>,
@@ -121,7 +136,9 @@ export class AuditService {
         entityType: e.entityType,
         entityId: e.entityId ?? null,
         summary: e.summary,
-        changes: (e.changes ?? undefined) as Prisma.InputJsonValue | undefined,
+        changes: (e.changes == null ? undefined : scrub(e.changes)) as
+          | Prisma.InputJsonValue
+          | undefined,
         ip: e.ip ?? null,
       },
     });

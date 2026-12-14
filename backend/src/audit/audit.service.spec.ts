@@ -1,5 +1,5 @@
 import { Prisma } from '../generated/prisma/client.js';
-import { diff } from './audit.service.js';
+import { AuditService, diff } from './audit.service.js';
 
 describe('diff', () => {
   it('returns only changed fields', () => {
@@ -25,5 +25,20 @@ describe('diff', () => {
       ['amount', 'at'],
     );
     expect(out).toEqual({ amount: { from: '10.5', to: '12' } });
+  });
+});
+
+describe('record', () => {
+  it('scrubs nested sensitive keys before writing', async () => {
+    const create = vi.fn();
+    const svc = new AuditService({} as never, {} as never);
+    await svc.record({ auditLog: { create } } as never, {
+      actorId: null,
+      action: 'x.y',
+      entityType: 'x',
+      summary: 's',
+      changes: { a: { passwordHash: 'x', token: 'y', ok: 1 }, list: [{ photoData: 'p', n: 2 }] },
+    });
+    expect(create.mock.calls[0][0].data.changes).toEqual({ a: { ok: 1 }, list: [{ n: 2 }] });
   });
 });

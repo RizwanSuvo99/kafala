@@ -73,6 +73,27 @@ describe('audit log', () => {
     expect((await get('from=2026-03-11&to=2026-03-11')).body.data).toHaveLength(1);
     expect((await get('from=2026-03-10&to=2026-03-10')).body.data).toHaveLength(0);
     await get('from=bad').expect(400);
+    const bad = await get('from=2026-13-45').expect(400);
+    expect(bad.body.error.fields.from).toBe('Enter a date.');
+    const rev = await get('from=2026-03-12&to=2026-03-11').expect(400);
+    expect(rev.body.error.fields.to).toBe('The end date must be on or after the start date.');
+  });
+
+  it('GET /audit never returns redacted keys', async () => {
+    const admin = await loginAs(app, 'admin');
+    await audit.record(prisma, {
+      ...base,
+      actorId: null,
+      action: 'worker.nested',
+      entityId: 'NEST',
+      changes: { a: { passwordHash: 'x', token: 'y', ok: 1 } },
+    });
+    const res = await request(app.getHttpServer())
+      .get('/api/v1/audit?entityId=NEST')
+      .set('Authorization', `Bearer ${admin.token}`)
+      .expect(200);
+    expect(res.body.data[0].changes).toEqual({ a: { ok: 1 } });
+    expect(JSON.stringify(res.body)).not.toMatch(/passwordHash|"token"/);
   });
 
   it('recent("finance") returns only payment.* and expense.* actions', async () => {

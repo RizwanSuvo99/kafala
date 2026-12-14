@@ -26,6 +26,19 @@ describe('seeds', () => {
     expect(ROLE_GRANTS.viewer.every((p) => p.endsWith(':read') || p === 'reports:export')).toBe(true);
   });
 
+  it('seedReference prunes grants and permissions no longer in the tables', async () => {
+    await seedReference(prisma);
+    const viewer = await prisma.role.findUniqueOrThrow({ where: { key: 'viewer' } });
+    const extra = await prisma.permission.findUniqueOrThrow({ where: { key: 'users:manage' } });
+    await prisma.rolePermission.create({ data: { roleId: viewer.id, permissionId: extra.id } });
+    const stale = await prisma.permission.create({ data: { key: 'legacy:thing', description: 'old' } });
+    await prisma.rolePermission.create({ data: { roleId: viewer.id, permissionId: stale.id } });
+    await seedReference(prisma);
+    const keys = (await prisma.rolePermission.findMany({ where: { roleId: viewer.id }, include: { permission: true } })).map((r) => r.permission.key).sort();
+    expect(keys).toEqual([...ROLE_GRANTS.viewer].sort());
+    expect(await prisma.permission.findUnique({ where: { key: 'legacy:thing' } })).toBeNull();
+  });
+
   it('seedReference is idempotent', async () => {
     const counts = async () => ({
       roles: await prisma.role.count(),

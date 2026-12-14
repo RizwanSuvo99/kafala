@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { CLOCK, systemClock } from '../common/clock.js';
+import { PermissionsGuard } from '../common/guards/permissions.guard.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import type { Env } from '../config/env.js';
 import { AuthController } from './auth.controller.js';
@@ -48,6 +49,8 @@ import { TokenService } from './token.service.js';
       },
     },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
+    // Must stay AFTER JwtAuthGuard: it reads req.user.permissions that guard attaches.
+    { provide: APP_GUARD, useClass: PermissionsGuard },
   ],
   exports: [AuthService, PasswordResetService, PasswordService, TokenService, CLOCK],
 })

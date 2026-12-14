@@ -24,9 +24,13 @@ export async function seedReference(prisma: PrismaClient): Promise<void> {
       const description = PERMISSION_DESCRIPTIONS[key];
       await tx.permission.upsert({ where: { key }, update: { description }, create: { key, description } });
     }
+    // Permissions no longer defined (their role grants cascade).
+    await tx.permission.deleteMany({ where: { key: { notIn: [...PERMISSIONS] } } });
     for (const key of ROLE_KEYS) {
       const role = await tx.role.upsert({ where: { key }, update: { name: ROLE_NAMES[key] }, create: { key, name: ROLE_NAMES[key] } });
       const perms = await tx.permission.findMany({ where: { key: { in: ROLE_GRANTS[key] } } });
+      // Prune grants dropped from ROLE_GRANTS.
+      await tx.rolePermission.deleteMany({ where: { roleId: role.id, permissionId: { notIn: perms.map((p) => p.id) } } });
       for (const p of perms) {
         await tx.rolePermission.upsert({
           where: { roleId_permissionId: { roleId: role.id, permissionId: p.id } },

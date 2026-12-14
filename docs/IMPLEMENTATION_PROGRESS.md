@@ -6,7 +6,7 @@
 | 2 | NestJS skeleton with cross-cutting concerns | done | `cd backend && npm test`: 14 passed (unit); `npm run test:e2e`: 5 passed (health, 404 envelope, helmet, swagger, 429 throttle); `npm run build` clean; RED first (e2e failed before implementation) |
 | 3 | Prisma schema and first migration | done | `cd backend && npm test`: 22 passed (unit: enums, filter P2002/23505 mapping); `npm run test:e2e`: 16 passed (11 schema: sequences/codes, partial unique iqama+passport, CHECKs, RESTRICT, date round-trip in Pacific/Kiritimati, real P2002 -> 409 fields; 5 health); RED first (11 failed, no schema); `prisma migrate diff` migrations->schema empty; migrations `init` + `code_padding` applied to kafala and kafala_test |
 | 4 | Seeds (reference data, admin, sample data) | done | `cd backend && npm test`: 28 passed; `npm run test:e2e`: 20 passed (4 new seed tests: grants per spec 6, seedReference idempotent 4/25/3/1/1, admin create-once, sample 20/41/5 + sums 644500/246000 + W01-W20 + next seq 21 + second run rejects); RED first (module not found); `npm run db:seed` and `db:seed:sample` run on dev `kafala`, admin password printed once |
-| 5 | Installment plan service (finance) | pending | |
+| 5 | Installment plan service (finance) | done | `cd backend && npm test`: 35 passed (7 new computePlan: brief cases, installment 5000, Decimal/string no drift, overpay); `npm run test:e2e`: 24 passed (4 new PlanService: voided ignored, settings installment, grouped forWorkers, NotFound); RED first (module not found); `npm run build` clean |
 | 6 | Authentication (login, tokens, sessions) | pending | |
 | 7 | Password reset | pending | |
 | 8 | Permissions guard | pending | |

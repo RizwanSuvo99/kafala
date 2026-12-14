@@ -23,7 +23,7 @@ describe('GET /roles (e2e)', () => {
     expect(res.body.data.map((r: { key: string }) => r.key)).toEqual(['admin', 'hr', 'finance', 'viewer']);
     const hr = res.body.data[1];
     expect(hr.name).toBe('HR');
-    expect([...hr.permissions].sort()).toEqual([...ROLE_GRANTS.hr].sort());
+    expect([...hr.permissions].sort((a: string, b: string) => a.localeCompare(b))).toEqual([...ROLE_GRANTS.hr].sort((a, b) => a.localeCompare(b)));
   });
 
   it('hr is forbidden', async () => {

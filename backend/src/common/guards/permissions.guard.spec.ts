@@ -40,16 +40,18 @@ describe('PermissionsGuard', () => {
     expect(guard.canActivate(ctx(Plain, 'open', 'viewer'))).toBe(true);
   });
   it('denies viewer on workers:create with the exact message and code', () => {
+    const run = () => guard.canActivate(ctx(Plain, 'createWorker', 'viewer'));
+    expect(run).toThrow(ForbiddenException);
+    let response: unknown;
     try {
-      guard.canActivate(ctx(Plain, 'createWorker', 'viewer'));
-      throw new Error('should have thrown');
+      run();
     } catch (e) {
-      expect(e).toBeInstanceOf(ForbiddenException);
-      expect((e as ForbiddenException).getResponse()).toEqual({
-        code: 'FORBIDDEN',
-        message: 'You do not have permission to do this.',
-      });
+      response = (e as ForbiddenException).getResponse();
     }
+    expect(response).toEqual({
+      code: 'FORBIDDEN',
+      message: 'You do not have permission to do this.',
+    });
   });
   it('allows hr on expenses:create', () => {
     expect(guard.canActivate(ctx(Plain, 'createExpense', 'hr'))).toBe(true);
@@ -58,7 +60,7 @@ describe('PermissionsGuard', () => {
     expect(() => guard.canActivate(ctx(Plain, 'deleteExpense', 'hr'))).toThrow(ForbiddenException);
   });
   it('skips @Public() routes', () => {
-    expect(new Reflector().get(IS_PUBLIC, Plain.prototype.publicRoute)).toBe(true);
+    expect(new Reflector().get(IS_PUBLIC, ctx(Plain, 'publicRoute', null).getHandler())).toBe(true);
     expect(guard.canActivate(ctx(Plain, 'publicRoute', null))).toBe(true);
   });
   it('merges class and handler permissions (all required)', () => {

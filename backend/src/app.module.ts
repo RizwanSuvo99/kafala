@@ -12,6 +12,7 @@ import { FinanceModule } from './finance/finance.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { RolesModule } from './roles/roles.module.js';
 import { AuditModule } from './audit/audit.module.js';
+import { UsersModule } from './users/users.module.js';
 
 @Module({
   imports: [
@@ -39,6 +40,7 @@ import { AuditModule } from './audit/audit.module.js';
     AuthModule,
     RolesModule,
     AuditModule,
+    UsersModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

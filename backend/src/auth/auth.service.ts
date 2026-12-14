@@ -91,6 +91,27 @@ export class AuthService {
     };
   }
 
+  /** Persists the UI language and returns the refreshed signed-in user. */
+  async updateLanguage(
+    user: AuthUser,
+    language: 'en' | 'ar',
+    ip: string | null,
+  ): Promise<AuthUser> {
+    await this.prisma.tx(async (tx) => {
+      await tx.user.update({ where: { id: user.id }, data: { language } });
+      await this.auditLog.record(tx, {
+        actorId: user.id,
+        action: 'user.preferences_updated',
+        entityType: 'user',
+        entityId: user.id,
+        summary: 'Updated preferences.',
+        changes: { language: { from: user.language, to: language } },
+        ip,
+      });
+    });
+    return (await this.loadAuthUser(user.id))!.user;
+  }
+
   async login(
     email: string,
     password: string,

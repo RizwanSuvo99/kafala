@@ -5,6 +5,7 @@ import {
   Get,
   HttpCode,
   Inject,
+  Patch,
   Post,
   Req,
   Res,
@@ -28,6 +29,7 @@ import { AuthService, type Session } from './auth.service.js';
 import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { PasswordResetService } from './password-reset.service.js';
+import { PreferencesDto } from './dto/preferences.dto.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { REFRESH_TTL_MS, type TokenMeta } from './token.service.js';
@@ -143,6 +145,18 @@ export class AuthController {
   @ApiOperation({ summary: 'The signed-in user' })
   me(@CurrentUser() user: AuthUser) {
     return ok(user);
+  }
+
+  @AllowWhilePasswordChangeRequired()
+  @Patch('me/preferences')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Update own preferences (language)' })
+  async preferences(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: PreferencesDto,
+    @Req() req: Request,
+  ) {
+    return ok(await this.auth.updateLanguage(user, dto.language, req.ip ?? null));
   }
 
   @AllowWhilePasswordChangeRequired()

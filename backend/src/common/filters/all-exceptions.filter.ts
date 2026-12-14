@@ -43,6 +43,10 @@ function isPrismaKnownError(e: unknown): e is { code: string; meta?: unknown } {
 
 /** Unique indexes whose violation is reported against a specific form field (wire field names). */
 const UNIQUE_FIELDS: Record<string, { field: string; message: string }> = {
+  users_email_key: {
+    field: 'email',
+    message: 'An account with this email already exists.',
+  },
   workers_iqama_active_key: {
     field: 'iqama',
     message: 'Another worker already has this Iqama number.',

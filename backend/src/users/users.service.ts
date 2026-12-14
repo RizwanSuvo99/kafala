@@ -8,6 +8,7 @@ import { AuditService, diff } from '../audit/audit.service.js';
 import { PasswordResetService } from '../auth/password-reset.service.js';
 import { PasswordService } from '../auth/password.service.js';
 import { TokenService } from '../auth/token.service.js';
+import { escapeLike } from '../common/like.js';
 import { parseSort } from '../common/dto/list-query.dto.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
@@ -80,14 +81,15 @@ export class UsersService {
   ) {}
 
   async list(q: UsersQueryDto) {
+    const term = q.q ? escapeLike(q.q) : undefined;
     const where: Prisma.UserWhereInput = {
       ...(q.role ? { role: { key: q.role } } : {}),
       ...(q.status ? { status: q.status } : {}),
-      ...(q.q
+      ...(term
         ? {
             OR: [
-              { email: { contains: q.q, mode: 'insensitive' } },
-              { fullName: { contains: q.q, mode: 'insensitive' } },
+              { email: { contains: term, mode: 'insensitive' } },
+              { fullName: { contains: term, mode: 'insensitive' } },
             ],
           }
         : {}),
@@ -154,19 +156,29 @@ export class UsersService {
     return rows.map((r) => r.id);
   }
 
-  /** Throws 409 when the change would remove the actor themself or the last active admin. */
-  private async guardAdmin(
+  /**
+   * When the change may take an admin away: lock the active admins, lock and re-read the target
+   * (so a concurrent change is seen), then throw 409 if it removes the actor or the last active admin.
+   * Returns the fresh target row.
+   */
+  private async lockedTarget(
     tx: Prisma.TransactionClient,
     actorId: string,
-    target: { id: string; status: string; role: { key: string } },
-    leavesAdmin: boolean,
-  ): Promise<void> {
-    if (!leavesAdmin || target.role.key !== 'admin') return;
-    if (target.id === actorId) throw new ConflictException(LAST_ADMIN_MESSAGE);
-    if (target.status !== 'ACTIVE') return;
+    id: string,
+    leavesAdmin: (current: UserRow) => boolean,
+    mayLeave: boolean,
+  ): Promise<UserRow> {
+    const first = await this.load(tx, id);
+    if (!mayLeave) return first;
     const admins = await this.lockActiveAdmins(tx);
-    if (!admins.some((id) => id !== target.id))
-      throw new ConflictException(LAST_ADMIN_MESSAGE);
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${id}::uuid FOR UPDATE`;
+    const target = await this.load(tx, id);
+    if (target.role.key === 'admin' && leavesAdmin(target)) {
+      if (target.id === actorId) throw new ConflictException(LAST_ADMIN_MESSAGE);
+      if (target.status === 'ACTIVE' && !admins.some((a) => a !== target.id))
+        throw new ConflictException(LAST_ADMIN_MESSAGE);
+    }
+    return target;
   }
 
   private async load(tx: Prisma.TransactionClient, id: string): Promise<UserRow> {
@@ -182,11 +194,15 @@ export class UsersService {
     ip: string | null,
   ): Promise<UserView> {
     return this.prisma.tx(async (tx) => {
-      const before = await this.load(tx, id);
+      const before = await this.lockedTarget(
+        tx,
+        actorId,
+        id,
+        () => dto.role !== undefined && dto.role !== 'admin',
+        dto.role !== undefined && dto.role !== 'admin',
+      );
       const newRole = dto.role ?? before.role.key;
-      await this.guardAdmin(tx, actorId, before, newRole !== 'admin');
       const roleRow = await tx.role.findUniqueOrThrow({ where: { key: newRole } });
-      // Re-read after the lock: the row may have changed while waiting.
       const after = await tx.user.update({
         where: { id },
         data: {
@@ -221,10 +237,9 @@ export class UsersService {
     ip: string | null,
   ): Promise<UserView> {
     return this.prisma.tx(async (tx) => {
-      const before = await this.load(tx, id);
-      if (before.status === status) return view(before);
       const disabling = status === 'DISABLED';
-      await this.guardAdmin(tx, actorId, before, disabling);
+      const before = await this.lockedTarget(tx, actorId, id, () => disabling, disabling);
+      if (before.status === status) return view(before);
       const after = await tx.user.update({
         where: { id },
         data: { status, ...(disabling ? { tokenVersion: { increment: 1 } } : {}) },
@@ -245,17 +260,23 @@ export class UsersService {
   }
 
   async createResetLink(actorId: string, id: string, ip: string | null): Promise<string> {
-    const user = await this.prisma.user.findUnique({ where: { id }, select: { id: true, email: true } });
-    if (!user) throw new NotFoundException('User not found.');
-    const link = await this.resets.createResetLink(id);
-    await this.audit.record(this.prisma, {
-      actorId,
-      action: 'user.reset_link_created',
-      entityType: 'user',
-      entityId: id,
-      summary: `Created a password reset link for ${user.email}.`,
-      ip,
+    return this.prisma.tx(async (tx) => {
+      const user = await tx.user.findUnique({
+        where: { id },
+        select: { id: true, email: true, status: true },
+      });
+      if (!user) throw new NotFoundException('User not found.');
+      if (user.status !== 'ACTIVE') throw new ConflictException('This account is disabled.');
+      const link = await this.resets.createResetLink(id, tx);
+      await this.audit.record(tx, {
+        actorId,
+        action: 'user.reset_link_created',
+        entityType: 'user',
+        entityId: id,
+        summary: `Created a password reset link for ${user.email}.`,
+        ip,
+      });
+      return link;
     });
-    return link;
   }
 }

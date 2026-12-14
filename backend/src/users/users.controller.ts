@@ -10,9 +10,10 @@ import {
   Post,
   Query,
   Req,
+  Res,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import type { AuthUser } from '../auth/auth-user.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { RequirePermissions } from '../common/decorators/require-permissions.decorator.js';
@@ -37,7 +38,13 @@ export class UsersController {
   }
 
   @Post()
-  async create(@CurrentUser() me: AuthUser, @Body() dto: CreateUserDto, @Req() req: Request) {
+  async create(
+    @CurrentUser() me: AuthUser,
+    @Body() dto: CreateUserDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    res.setHeader('Cache-Control', 'no-store');
     return ok(await this.users.create(me.id, dto, req.ip ?? null));
   }
 
@@ -67,7 +74,9 @@ export class UsersController {
     @CurrentUser() me: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
   ) {
+    res.setHeader('Cache-Control', 'no-store');
     return ok({ link: await this.users.createResetLink(me.id, id, req.ip ?? null) });
   }
 }

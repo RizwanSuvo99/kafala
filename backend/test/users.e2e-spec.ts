@@ -71,6 +71,8 @@ describe('Users (e2e)', () => {
       .set(auth(token))
       .expect(200);
     expect(f.body.data.map((u: { role: string }) => u.role)).toEqual(['viewer']);
+    for (const w of ['%', '_', '\\'])
+      expect((await api().get(`/api/v1/users?q=${encodeURIComponent(w)}`).set(auth(token)).expect(200)).body.meta.total).toBe(0);
     await api().get('/api/v1/users?sort=passwordHash').set(auth(token)).expect(400);
   });
 
@@ -82,6 +84,7 @@ describe('Users (e2e)', () => {
       .send({ email: 'New.Person@Test.local', fullName: 'New Person', role: 'finance' })
       .expect(201);
     const tp = res.body.data.temporaryPassword as string;
+    expect(res.headers['cache-control']).toBe('no-store');
     expect(tp).toHaveLength(16);
     expect(tp).toMatch(/\p{L}/u);
     expect(tp).toMatch(/\p{Nd}/u);
@@ -136,7 +139,12 @@ describe('Users (e2e)', () => {
       .send({ fullName: 'Renamed Viewer', role: 'finance' })
       .expect(200);
     expect(res.body.data).toEqual(expect.objectContaining({ fullName: 'Renamed Viewer', role: 'finance' }));
-    expect(await prisma.auditLog.count({ where: { action: 'user.updated', entityId: id } })).toBe(1);
+    const upd = await prisma.auditLog.findMany({ where: { action: 'user.updated', entityId: id } });
+    expect(upd).toHaveLength(1);
+    expect(upd[0].changes).toEqual({
+      fullName: { from: 'Test viewer', to: 'Renamed Viewer' },
+      role: { from: 'viewer', to: 'finance' },
+    });
     await api()
       .patch('/api/v1/users/00000000-0000-0000-0000-000000000000')
       .set(auth(token))
@@ -214,6 +222,11 @@ describe('Users (e2e)', () => {
     const audit = await prisma.auditLog.findFirst({ where: { action: 'user.reset_link_created', entityId: id } });
     expect(audit).not.toBeNull();
     expect(JSON.stringify(audit, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))).not.toContain(res.body.data.link);
+    expect(res.headers['cache-control']).toBe('no-store');
+    await prisma.user.update({ where: { id }, data: { status: 'DISABLED' } });
+    const dis = await api().post(`/api/v1/users/${id}/reset-password-link`).set(auth(token)).expect(409);
+    expect(dis.body.error.message).toBe('This account is disabled.');
+    await prisma.user.update({ where: { id }, data: { status: 'ACTIVE' } });
     await api().post('/api/v1/users/00000000-0000-0000-0000-000000000000/reset-password-link').set(auth(token)).expect(404);
   });
 

@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { CLOCK, type Clock } from '../common/clock.js';
 import type { Env } from '../config/env.js';
 import { AuditService } from '../audit/audit.service.js';
+import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { RESET_INVALID } from './dto/reset-password.dto.js';
 import { MAILER, type Mailer } from './mailer.js';
@@ -41,9 +42,12 @@ export class PasswordResetService {
   }
 
   /** Stores a fresh single-use token (1 h) for the user and returns the link to send. */
-  async createResetLink(userId: string): Promise<string> {
+  async createResetLink(
+    userId: string,
+    db: Prisma.TransactionClient | PrismaService = this.prisma,
+  ): Promise<string> {
     const { raw, hash } = this.newToken();
-    await this.prisma.passwordResetToken.create({
+    await db.passwordResetToken.create({
       data: {
         userId,
         tokenHash: hash,

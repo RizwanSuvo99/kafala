@@ -51,30 +51,37 @@ export class PasswordResetService {
     return this.link(raw);
   }
 
-  /** Always resolves the same way; mails only for an existing ACTIVE user. */
+  /**
+   * Does only the user lookup, then returns; the token, audit row and mail for an existing ACTIVE
+   * user are handled in the background so the response never depends on whether the account exists.
+   */
   async forgot(email: string, meta: TokenMeta): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { email } });
-    if (!user || user.status !== 'ACTIVE') {
-      return;
-    }
-    const link = await this.createResetLink(user.id);
+    if (!user || user.status !== 'ACTIVE') return;
+    void this.dispatch(user.id, user.email, meta).catch((err: unknown) => {
+      this.logger.error(
+        `Password reset request failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
+  }
+
+  private async dispatch(
+    userId: string,
+    email: string,
+    meta: TokenMeta,
+  ): Promise<void> {
+    const link = await this.createResetLink(userId);
     await this.prisma.auditLog.create({
       data: {
         actorId: null,
         action: 'auth.password_reset_requested',
         entityType: 'user',
-        entityId: user.id,
+        entityId: userId,
         summary: 'Password reset requested.',
         ip: meta.ip ?? null,
       },
     });
-    // Not awaited: an SMTP round-trip must not make this path measurably slower than the
-    // unknown-user path. Delivery failures are logged, never surfaced to the caller.
-    void this.mailer.sendReset(user.email, link).catch((err: unknown) => {
-      this.logger.error(
-        `Could not send password reset email: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    });
+    await this.mailer.sendReset(email, link);
   }
 
   async reset(

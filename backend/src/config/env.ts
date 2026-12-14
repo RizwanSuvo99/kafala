@@ -49,7 +49,7 @@ export class Env {
   @Min(1)
   THROTTLE_LIMIT: number = 100;
 
-  /** Requests per minute per client on login / change-password (and later forgot-password). */
+  /** Requests per minute per client on login / change-password and forgot/reset-password. */
   @Transform(({ value }) => (value === undefined || value === '' ? 5 : Number(value)))
   @IsInt()
   @Min(1)
@@ -64,6 +64,21 @@ export class Env {
   @Min(0, { message: 'TRUST_PROXY must be a hop count (0 = off), e.g. 1 behind one Nginx' })
   @Max(10, { message: 'TRUST_PROXY must be a hop count (0 = off), e.g. 1 behind one Nginx' })
   TRUST_PROXY: number = 0;
+
+  /** Public base URL of the web app, used in password reset links. */
+  @Transform(({ value }) => (value === undefined || value === '' ? 'http://localhost:3000' : value))
+  @IsString()
+  APP_URL: string = 'http://localhost:3000';
+
+  /** When set, reset emails go through this SMTP server (e.g. smtps://user:pass@host:465); otherwise they are logged. */
+  @Transform(({ value }) => (value === '' ? undefined : value))
+  @IsOptional()
+  @IsString()
+  SMTP_URL?: string;
+
+  @Transform(({ value }) => (value === undefined || value === '' ? 'Kafala <no-reply@localhost>' : value))
+  @IsString()
+  MAIL_FROM: string = 'Kafala <no-reply@localhost>';
 
   @IsOptional()
   @IsString()

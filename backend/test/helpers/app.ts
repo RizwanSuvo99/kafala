@@ -13,6 +13,8 @@ export interface TestAppOptions {
   clock?: Clock;
   /** Extra controllers mounted next to AppModule (test-only probe routes). */
   controllers?: Type<unknown>[];
+  /** Provider overrides (e.g. a capturing MAILER). */
+  overrides?: { provide: unknown; useValue: unknown }[];
 }
 
 /** Builds the app exactly like main.ts does (same configureApp), against the test database. */
@@ -29,6 +31,8 @@ export async function createTestApp(
   });
   if (options.clock)
     builder = builder.overrideProvider(CLOCK).useValue(options.clock);
+  for (const o of options.overrides ?? [])
+    builder = builder.overrideProvider(o.provide).useValue(o.useValue);
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication();
   configureApp(app);

@@ -25,6 +25,9 @@ import { ok } from '../common/envelope.js';
 import type { Env } from '../config/env.js';
 import type { AuthUser } from './auth-user.js';
 import { AuthService, type Session } from './auth.service.js';
+import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
+import { ResetPasswordDto } from './dto/reset-password.dto.js';
+import { PasswordResetService } from './password-reset.service.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { REFRESH_TTL_MS, type TokenMeta } from './token.service.js';
@@ -52,6 +55,7 @@ export class AuthController {
   constructor(
     @Inject(AuthService) private readonly auth: AuthService,
     @Inject(ConfigService) private readonly config: ConfigService<Env, true>,
+    @Inject(PasswordResetService) private readonly resets: PasswordResetService,
   ) {}
 
   private cookieOptions(): CookieOptions {
@@ -167,5 +171,29 @@ export class AuthController {
       ...this.cookieOptions(),
       maxAge: REFRESH_TTL_MS,
     });
+  }
+
+  @Public()
+  @AuthRateLimit()
+  @Post('forgot-password')
+  @HttpCode(202)
+  @ApiOperation({
+    summary: 'Email a reset link if the account exists (always 202)',
+  })
+  async forgotPassword(@Body() dto: ForgotPasswordDto, @Req() req: Request) {
+    await this.resets.forgot(dto.email, meta(req));
+    return ok({ ok: true });
+  }
+
+  @Public()
+  @AuthRateLimit()
+  @Post('reset-password')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Set a new password with an emailed reset token' })
+  async resetPassword(
+    @Body() dto: ResetPasswordDto,
+    @Req() req: Request,
+  ): Promise<void> {
+    await this.resets.reset(dto.token, dto.newPassword, meta(req));
   }
 }

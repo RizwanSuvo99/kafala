@@ -7,6 +7,8 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import type { Env } from '../config/env.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
+import { ConsoleMailer, MAILER, SmtpMailer } from './mailer.js';
+import { PasswordResetService } from './password-reset.service.js';
 import { PasswordService } from './password.service.js';
 import { TokenService } from './token.service.js';
 
@@ -34,8 +36,19 @@ import { TokenService } from './token.service.js';
     PasswordService,
     TokenService,
     AuthService,
+    PasswordResetService,
+    {
+      provide: MAILER,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService<Env, true>) => {
+        const url = config.get('SMTP_URL', { infer: true });
+        return url
+          ? new SmtpMailer(url, config.get('MAIL_FROM', { infer: true }))
+          : new ConsoleMailer();
+      },
+    },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
   ],
-  exports: [AuthService, PasswordService, TokenService, CLOCK],
+  exports: [AuthService, PasswordResetService, PasswordService, TokenService, CLOCK],
 })
 export class AuthModule {}

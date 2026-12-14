@@ -1,0 +1,41 @@
+# Implementation Progress
+
+| # | Task | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Dedicated Postgres container | done | `docker compose ps`: kafala-postgres healthy on 127.0.0.1:5440; `psql -U kafala_app` => `kafala_app \| f`; 4 DBs owned by kafala_app; other containers unchanged |
+| 2 | NestJS skeleton with cross-cutting concerns | pending | |
+| 3 | Prisma schema and first migration | pending | |
+| 4 | Seeds (reference data, admin, sample data) | pending | |
+| 5 | Installment plan service (finance) | pending | |
+| 6 | Authentication (login, tokens, sessions) | pending | |
+| 7 | Password reset | pending | |
+| 8 | Permissions guard | pending | |
+| 9 | Audit log | pending | |
+| 10 | Users management | pending | |
+| 11 | Company, settings, nationalities | pending | |
+| 12 | Workers | pending | |
+| 13 | Worker photos | pending | |
+| 14 | Update Kafala amount | pending | |
+| 15 | Payments | pending | |
+| 16 | Expenses | pending | |
+| 17 | Dashboard aggregates | pending | |
+| 18 | Reports | pending | |
+| 19 | Admin backup, import and sample reset | pending | |
+| 20 | RBAC matrix test | pending | |
+| 21 | API client, data hook, proxy and frontend test setup | pending | |
+| 22 | Session, auth gate and auth pages | pending | |
+| 23 | Shared list and form primitives | pending | |
+| 24 | Worker directory, card, form and nationality pages | pending | |
+| 25 | Worker profile | pending | |
+| 26 | Kafala page | pending | |
+| 27 | Financial management page and money forms | pending | |
+| 28 | Payment history page | pending | |
+| 29 | Dashboard | pending | |
+| 30 | Reports and exports | pending | |
+| 31 | Company profile and settings | pending | |
+| 32 | Users and audit pages | pending | |
+| 33 | Translations and the final frontend sweep | pending | |
+| 34 | Playwright end-to-end suite | pending | |
+| 35 | Developer workflow, documentation and final audit | pending | |
+
+Note: `docker/postgres-init/01-init.sh` runs only on first volume initialisation. To change passwords later use `ALTER ROLE kafala_app PASSWORD '...'` (and update `.env`).

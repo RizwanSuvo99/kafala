@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { CLOCK, type Clock } from '../common/clock.js';
+import { AuditService } from '../audit/audit.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 
@@ -74,6 +75,7 @@ export class TokenService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(AuditService) private readonly audit: AuditService,
   ) {
     this.grace = new GraceCache(clock);
   }
@@ -189,16 +191,14 @@ export class TokenService {
         where: { familyId: row.familyId, revokedAt: null },
         data: { revokedAt: now },
       });
-      await tx.auditLog.create({
-        data: {
-          actorId: row.userId,
-          action: 'auth.refresh_reuse',
-          entityType: 'user',
-          entityId: row.userId,
-          summary:
-            'A rotated refresh token was reused; all sessions of that sign-in were revoked.',
-          ip: meta.ip ?? null,
-        },
+      await this.audit.record(tx, {
+        actorId: row.userId,
+        action: 'auth.refresh_reuse',
+        entityType: 'user',
+        entityId: row.userId,
+        summary:
+          'A rotated refresh token was reused; all sessions of that sign-in were revoked.',
+        ip: meta.ip ?? null,
       });
     });
     throw new UnauthorizedException(SESSION_ENDED);

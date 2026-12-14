@@ -1,5 +1,6 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { FakeClock } from '../common/clock.js';
+import { AuditService } from '../audit/audit.service.js';
 import type { PrismaService } from '../database/prisma.service.js';
 import { GraceCache, hashToken, TokenService } from './token.service.js';
 
@@ -111,7 +112,7 @@ describe('TokenService', () => {
   beforeEach(() => {
     clock = new FakeClock(new Date('2026-12-15T10:00:00Z'));
     db = fakePrisma();
-    svc = new TokenService(db.prisma, clock);
+    svc = new TokenService(db.prisma, clock, new AuditService(db.prisma, {} as never));
   });
 
   it('issue stores only the sha256 hash, valid 7 days, in a new family', async () => {

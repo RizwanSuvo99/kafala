@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { CLOCK, type Clock } from '../common/clock.js';
+import { AuditService } from '../audit/audit.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { RoleKey } from '../roles/permissions.js';
@@ -58,6 +59,7 @@ export class AuthService {
     @Inject(PasswordService) private readonly passwords: PasswordService,
     @Inject(TokenService) private readonly tokens: TokenService,
     @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(AuditService) private readonly auditLog: AuditService,
   ) {}
 
   /** The user with role key and permission keys, in one query. */
@@ -336,24 +338,21 @@ export class AuthService {
     };
   }
 
-  // Replaced by AuditService.record in Task 9.
   private async audit(
-    db: Db,
+    db: Db | PrismaService,
     actorId: string | null,
     action: string,
     entityId: string | null,
     summary: string,
     meta: TokenMeta,
   ): Promise<void> {
-    await db.auditLog.create({
-      data: {
-        actorId,
-        action,
-        entityType: 'user',
-        entityId,
-        summary,
-        ip: meta.ip ?? null,
-      },
+    await this.auditLog.record(db, {
+      actorId,
+      action,
+      entityType: 'user',
+      entityId,
+      summary,
+      ip: meta.ip ?? null,
     });
   }
 }

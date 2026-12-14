@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes } from 'node:crypto';
 import { CLOCK, type Clock } from '../common/clock.js';
 import type { Env } from '../config/env.js';
+import { AuditService } from '../audit/audit.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { RESET_INVALID } from './dto/reset-password.dto.js';
 import { MAILER, type Mailer } from './mailer.js';
@@ -24,6 +25,7 @@ export class PasswordResetService {
     @Inject(MAILER) private readonly mailer: Mailer,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(ConfigService) private readonly config: ConfigService<Env, true>,
+    @Inject(AuditService) private readonly audit: AuditService,
   ) {}
 
   private newToken() {
@@ -71,15 +73,13 @@ export class PasswordResetService {
     meta: TokenMeta,
   ): Promise<void> {
     const link = await this.createResetLink(userId);
-    await this.prisma.auditLog.create({
-      data: {
-        actorId: null,
-        action: 'auth.password_reset_requested',
-        entityType: 'user',
-        entityId: userId,
-        summary: 'Password reset requested.',
-        ip: meta.ip ?? null,
-      },
+    await this.audit.record(this.prisma, {
+      actorId: null,
+      action: 'auth.password_reset_requested',
+      entityType: 'user',
+      entityId: userId,
+      summary: 'Password reset requested.',
+      ip: meta.ip ?? null,
     });
     await this.mailer.sendReset(email, link);
   }
@@ -128,15 +128,13 @@ export class PasswordResetService {
         data: { usedAt: now },
       });
       await this.tokens.revokeAllForUser(row.user_id, tx);
-      await tx.auditLog.create({
-        data: {
-          actorId: null,
-          action: 'auth.password_reset',
-          entityType: 'user',
-          entityId: row.user_id,
-          summary: 'Password reset with an emailed link.',
-          ip: meta.ip ?? null,
-        },
+      await this.audit.record(tx, {
+        actorId: null,
+        action: 'auth.password_reset',
+        entityType: 'user',
+        entityId: row.user_id,
+        summary: 'Password reset with an emailed link.',
+        ip: meta.ip ?? null,
       });
     });
   }

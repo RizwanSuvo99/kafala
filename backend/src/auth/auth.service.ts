@@ -234,6 +234,7 @@ export class AuthService {
     currentPassword: string,
     newPassword: string,
     meta: TokenMeta,
+    sessionTokenVersion: number,
   ): Promise<string> {
     const now = this.clock.now();
     const row = await this.prisma.user.findUniqueOrThrow({
@@ -281,6 +282,17 @@ export class AuthService {
     }
     const passwordHash = await this.passwords.hash(newPassword);
     return this.prisma.tx(async (tx) => {
+      // Re-check under the row lock: failures may have locked the account or ended this session
+      // (token_version bump) while this request was verifying the password outside the transaction.
+      const [current] = await tx.$queryRaw<
+        { locked_until: Date | null; token_version: number }[]
+      >`SELECT locked_until, token_version FROM users WHERE id = ${user.id}::uuid FOR UPDATE`;
+      if (!current || current.token_version !== sessionTokenVersion) {
+        throw new UnauthorizedException(SESSION_ENDED);
+      }
+      if (current.locked_until && current.locked_until > this.clock.now()) {
+        throw new HttpException(LOCKED_MESSAGE, HttpStatus.LOCKED);
+      }
       await tx.user.update({
         where: { id: user.id },
         data: {

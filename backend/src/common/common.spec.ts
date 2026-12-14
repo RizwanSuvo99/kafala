@@ -56,6 +56,20 @@ describe('validateEnv', () => {
   it('fails fast on a short JWT secret', () => {
     expect(() => validateEnv({ ...good, JWT_ACCESS_SECRET: 'short' })).toThrow(/JWT_ACCESS_SECRET/);
   });
+  it('TRUST_PROXY: defaults to 0, accepts a hop count, rejects true/negative/non-integer', () => {
+    expect(validateEnv(good).TRUST_PROXY).toBe(0);
+    expect(validateEnv({ ...good, TRUST_PROXY: '' }).TRUST_PROXY).toBe(0);
+    expect(validateEnv({ ...good, TRUST_PROXY: '1' }).TRUST_PROXY).toBe(1);
+    expect(validateEnv({ ...good, TRUST_PROXY: '2' }).TRUST_PROXY).toBe(2);
+    for (const bad of ['true', 'false', '-1', '1.5', 'loopback', '11']) {
+      expect(() => validateEnv({ ...good, TRUST_PROXY: bad })).toThrow(/TRUST_PROXY/);
+    }
+  });
+
+  it('LOGIN_THROTTLE_LIMIT defaults to 5', () => {
+    expect(validateEnv(good).LOGIN_THROTTLE_LIMIT).toBe(5);
+  });
+
   it('fails on missing DATABASE_URL and bad timezone', () => {
     expect(() => validateEnv({ ...good, DATABASE_URL: undefined })).toThrow(/DATABASE_URL/);
     expect(() => validateEnv({ ...good, APP_TIMEZONE: 'Nope/Zone' })).toThrow(/APP_TIMEZONE/);

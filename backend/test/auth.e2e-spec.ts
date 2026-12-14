@@ -4,6 +4,8 @@ import { FakeClock } from '../src/common/clock.js';
 import { CurrentUser } from '../src/common/decorators/current-user.decorator.js';
 import type { AuthUser } from '../src/auth/auth-user.js';
 import { PrismaService } from '../src/database/prisma.service.js';
+import { PasswordService } from '../src/auth/password.service.js';
+import { LOCK_MS } from '../src/auth/auth.service.js';
 import { createTestApp } from './helpers/app.js';
 import {
   ensureUser,
@@ -200,13 +202,10 @@ describe('auth (e2e)', () => {
     const { token, cookie, user } = await loginAs(app, 'viewer');
     const auth = { Authorization: `Bearer ${token}` };
     const attempt = () =>
-      http()
-        .post('/api/v1/auth/change-password')
-        .set(auth)
-        .send({
-          currentPassword: 'Not-the-passw0rd',
-          newPassword: 'Brand-new-passw0rd',
-        });
+      http().post('/api/v1/auth/change-password').set(auth).send({
+        currentPassword: 'Not-the-passw0rd',
+        newPassword: 'Brand-new-passw0rd',
+      });
     for (let i = 0; i < 4; i++) await attempt().expect(400);
     const fifth = await attempt().expect(423);
     expect(fifth.body.error.message).toBe(
@@ -242,6 +241,107 @@ describe('auth (e2e)', () => {
       .post('/api/v1/auth/login')
       .send({ email: 'viewer@test.local', password: TEST_PASSWORD })
       .expect(423);
+  });
+
+  it('change-password with a session invalidated by a change-password lockout changes nothing', async () => {
+    const { token } = await loginAs(app, 'viewer');
+    const auth = { Authorization: `Bearer ${token}` };
+    for (let i = 0; i < 5; i++) {
+      await http()
+        .post('/api/v1/auth/change-password')
+        .set(auth)
+        .send({
+          currentPassword: 'Not-the-passw0rd',
+          newPassword: 'Brand-new-passw0rd',
+        });
+    }
+    const res = await http()
+      .post('/api/v1/auth/change-password')
+      .set(auth)
+      .send({
+        currentPassword: TEST_PASSWORD,
+        newPassword: 'Brand-new-passw0rd',
+      });
+    expect([401, 423]).toContain(res.status);
+    clock.advance(15 * 60_000 + 1000);
+    await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'viewer@test.local', password: 'Brand-new-passw0rd' })
+      .expect(401);
+    await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'viewer@test.local', password: TEST_PASSWORD })
+      .expect(200);
+  });
+
+  // Race: failures lock the account (and end sessions) while a correct request is between its
+  // pre-checks and its write. Simulated by locking inside the (slow) password verification.
+  it('change-password re-checks the session inside the write transaction (tv bumped meanwhile -> 401)', async () => {
+    const { token, user } = await loginAs(app, 'viewer');
+    const before = await prisma.user.findUniqueOrThrow({
+      where: { id: user.id },
+    });
+    const spy = vi
+      .spyOn(app.get(PasswordService), 'verify')
+      .mockImplementationOnce(async () => {
+        await prisma.user.update({
+          where: { id: user.id },
+          data: {
+            lockedUntil: new Date(clock.now().getTime() + LOCK_MS),
+            tokenVersion: { increment: 1 },
+          },
+        });
+        return true;
+      });
+    const res = await http()
+      .post('/api/v1/auth/change-password')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        currentPassword: TEST_PASSWORD,
+        newPassword: 'Brand-new-passw0rd',
+      })
+      .expect(401);
+    spy.mockRestore();
+    expect(res.body.error.message).toBe(SESSION_ENDED);
+    const after = await prisma.user.findUniqueOrThrow({
+      where: { id: user.id },
+    });
+    expect(after.passwordHash).toBe(before.passwordHash);
+    expect(
+      await prisma.refreshToken.count({
+        where: { userId: user.id, revokedAt: null },
+      }),
+    ).toBe(1);
+  });
+
+  it('change-password re-checks the lock inside the write transaction (locked meanwhile -> 423)', async () => {
+    const { token, user } = await loginAs(app, 'viewer');
+    const before = await prisma.user.findUniqueOrThrow({
+      where: { id: user.id },
+    });
+    const spy = vi
+      .spyOn(app.get(PasswordService), 'verify')
+      .mockImplementationOnce(async () => {
+        await prisma.user.update({
+          where: { id: user.id },
+          data: { lockedUntil: new Date(clock.now().getTime() + LOCK_MS) },
+        });
+        return true;
+      });
+    await http()
+      .post('/api/v1/auth/change-password')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        currentPassword: TEST_PASSWORD,
+        newPassword: 'Brand-new-passw0rd',
+      })
+      .expect(423);
+    spy.mockRestore();
+    const after = await prisma.user.findUniqueOrThrow({
+      where: { id: user.id },
+    });
+    expect(after.passwordHash).toBe(before.passwordHash);
+    expect(after.tokenVersion).toBe(before.tokenVersion);
   });
 
   it('change-password is refused with 423 while the account is locked', async () => {
@@ -584,5 +684,35 @@ describe('auth rate limits (e2e)', () => {
         .send({ currentPassword: TEST_PASSWORD, newPassword: TEST_PASSWORD });
     for (let i = 0; i < 3; i++) await send().expect(400);
     await send().expect(429);
+  });
+});
+
+describe('TRUST_PROXY (e2e)', () => {
+  const run = async (trustProxy: string) => {
+    process.env.TRUST_PROXY = trustProxy;
+    const app = await createTestApp();
+    try {
+      const prisma = app.get(PrismaService);
+      await resetDb(prisma);
+      await seedReference(prisma);
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', '203.0.113.7')
+        .send({ email: 'nobody@test.local', password: 'Wrong-passw0rd' })
+        .expect(401);
+      return (
+        await prisma.auditLog.findFirstOrThrow({
+          where: { action: 'auth.login_failed' },
+        })
+      ).ip;
+    } finally {
+      delete process.env.TRUST_PROXY;
+      await app.close();
+    }
+  };
+
+  it('ignores X-Forwarded-For by default and honours it with TRUST_PROXY=1', async () => {
+    expect(await run('0')).not.toBe('203.0.113.7');
+    expect(await run('1')).toBe('203.0.113.7');
   });
 });

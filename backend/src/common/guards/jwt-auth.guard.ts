@@ -69,6 +69,7 @@ export class JwtAuthGuard implements CanActivate {
       });
     }
     req.user = loaded.user;
+    req.tokenVersion = claims.tv;
     return true;
   }
 }

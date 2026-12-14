@@ -3,7 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
-import type { Env } from './config/env.js';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { validateEnv, type Env } from './config/env.js';
 
 function firstMessages(errors: ValidationError[], prefix = ''): Record<string, string> {
   const fields: Record<string, string> = {};
@@ -18,6 +19,14 @@ function firstMessages(errors: ValidationError[], prefix = ''): Record<string, s
 /** Shared by main.ts and the e2e helper so tests run the real pipeline. */
 export function configureApp(app: INestApplication): void {
   const config = app.get<ConfigService<Env, true>>(ConfigService);
+
+  // Read at app-creation time (like the throttle limits) so tests can set it per app;
+  // ConfigModule's validated snapshot is taken once per process.
+  const trustProxy = validateEnv(process.env).TRUST_PROXY;
+  if (trustProxy > 0) {
+    // Behind Nginx: take req.ip from X-Forwarded-For, trusting exactly this many hops (throttling, audit IPs).
+    (app as NestExpressApplication).set('trust proxy', trustProxy);
+  }
 
   app.setGlobalPrefix('api');
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });

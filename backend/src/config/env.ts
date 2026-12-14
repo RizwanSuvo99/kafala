@@ -55,6 +55,16 @@ export class Env {
   @Min(1)
   LOGIN_THROTTLE_LIMIT: number = 5;
 
+  /**
+   * Number of reverse-proxy hops to trust for the client IP (Express 'trust proxy'). 0 = off.
+   * A hop count only, never `true` (that would let any client spoof X-Forwarded-For).
+   */
+  @Transform(({ value }) => (value === undefined || value === '' ? 0 : /^\d+$/.test(String(value)) ? Number(value) : NaN))
+  @IsInt({ message: 'TRUST_PROXY must be a hop count (0 = off), e.g. 1 behind one Nginx' })
+  @Min(0, { message: 'TRUST_PROXY must be a hop count (0 = off), e.g. 1 behind one Nginx' })
+  @Max(10, { message: 'TRUST_PROXY must be a hop count (0 = off), e.g. 1 behind one Nginx' })
+  TRUST_PROXY: number = 0;
+
   @IsOptional()
   @IsString()
   NODE_ENV?: string;

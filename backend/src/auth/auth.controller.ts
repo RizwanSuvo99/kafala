@@ -12,7 +12,10 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { CookieOptions, Request, Response } from 'express';
-import { CurrentUser } from '../common/decorators/current-user.decorator.js';
+import {
+  CurrentUser,
+  type AuthedRequest,
+} from '../common/decorators/current-user.decorator.js';
 import {
   AllowWhilePasswordChangeRequired,
   AuthRateLimit,
@@ -158,6 +161,7 @@ export class AuthController {
       dto.currentPassword,
       dto.newPassword,
       meta(req),
+      (req as AuthedRequest).tokenVersion!,
     );
     res.cookie(REFRESH_COOKIE, refreshToken, {
       ...this.cookieOptions(),

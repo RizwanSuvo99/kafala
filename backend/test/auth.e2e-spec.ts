@@ -1,0 +1,418 @@
+import { Controller, Get, type INestApplication } from '@nestjs/common';
+import request from 'supertest';
+import { FakeClock } from '../src/common/clock.js';
+import { CurrentUser } from '../src/common/decorators/current-user.decorator.js';
+import type { AuthUser } from '../src/auth/auth-user.js';
+import { PrismaService } from '../src/database/prisma.service.js';
+import { createTestApp } from './helpers/app.js';
+import {
+  ensureUser,
+  loginAs,
+  refreshCookie,
+  TEST_PASSWORD,
+} from './helpers/auth.js';
+import { resetDb } from './helpers/db.js';
+import { seedReference } from '../prisma/seed.js';
+
+/** A protected, non-allow-listed route (stands in for GET /workers until Task 12 exists). */
+@Controller('test-probe')
+class ProbeController {
+  @Get()
+  probe(@CurrentUser() user: AuthUser) {
+    return { data: { id: user.id } };
+  }
+}
+
+const SESSION_ENDED = 'Your session has ended. Please sign in again.';
+const BAD_CREDENTIALS = 'Email or password is incorrect.';
+
+describe('auth (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+  const clock = new FakeClock();
+  const http = () => request(app.getHttpServer());
+  const refresh = (cookie: string) =>
+    http()
+      .post('/api/v1/auth/refresh')
+      .set('X-Requested-With', 'kafala')
+      .set('Cookie', cookie);
+
+  beforeAll(async () => {
+    app = await createTestApp({ clock, controllers: [ProbeController] });
+    prisma = app.get(PrismaService);
+  });
+  afterAll(async () => {
+    await app.close();
+  });
+  beforeEach(async () => {
+    clock.set(new Date());
+    await resetDb(prisma);
+    await seedReference(prisma);
+  });
+
+  it('health stays public', async () => {
+    await http().get('/api/v1/health').expect(200);
+  });
+
+  it('login succeeds, returns accessToken + AuthUser, and sets the refresh cookie with the right flags', async () => {
+    await ensureUser(app, 'finance');
+    const res = await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'FINANCE@test.local', password: TEST_PASSWORD })
+      .expect(200);
+    expect(typeof res.body.data.accessToken).toBe('string');
+    const user = res.body.data.user;
+    expect(user).toMatchObject({
+      email: 'finance@test.local',
+      fullName: 'Test finance',
+      role: 'finance',
+      mustChangePassword: false,
+      language: 'en',
+    });
+    expect(user.permissions).toContain('payments:create');
+    expect(user.permissions).not.toContain('users:manage');
+    expect(user).not.toHaveProperty('passwordHash');
+
+    const setCookie = (res.headers['set-cookie'] as unknown as string[]).find(
+      (c) => c.startsWith('kafala_rt='),
+    )!;
+    expect(setCookie).toMatch(/HttpOnly/i);
+    expect(setCookie).toMatch(/SameSite=Strict/i);
+    expect(setCookie).toMatch(/Path=\/api\/v1\/auth/);
+    expect(setCookie).toMatch(/Max-Age=604800/);
+    expect(setCookie).not.toMatch(/Secure/i); // REFRESH_COOKIE_SECURE=false in tests
+
+    const db = await prisma.user.findUniqueOrThrow({
+      where: { email: 'finance@test.local' },
+    });
+    expect(db.lastLoginAt).not.toBeNull();
+    const rt = await prisma.refreshToken.findFirstOrThrow({
+      where: { userId: db.id },
+    });
+    expect(rt.tokenHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(setCookie).not.toContain(rt.tokenHash);
+  });
+
+  it('GET /auth/me returns the current AuthUser; without a token it is 401', async () => {
+    const { token, user } = await loginAs(app, 'hr');
+    const res = await http()
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    expect(res.body.data).toEqual(user);
+    const anon = await http().get('/api/v1/auth/me').expect(401);
+    expect(anon.body.error.message).toBe(SESSION_ENDED);
+    await http()
+      .get('/api/v1/auth/me')
+      .set('Authorization', 'Bearer not-a-jwt')
+      .expect(401);
+  });
+
+  it('wrong password and unknown email give the same 401 message', async () => {
+    await ensureUser(app, 'viewer');
+    const wrong = await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'viewer@test.local', password: 'Wrong-passw0rd' })
+      .expect(401);
+    const unknown = await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'nobody@test.local', password: 'Wrong-passw0rd' })
+      .expect(401);
+    expect(wrong.body.error.message).toBe(BAD_CREDENTIALS);
+    expect(unknown.body.error).toEqual(wrong.body.error);
+  });
+
+  it('locks the account: the 6th attempt within 15 minutes returns 423, even with the right password', async () => {
+    await ensureUser(app, 'viewer');
+    for (let i = 0; i < 5; i++) {
+      await http()
+        .post('/api/v1/auth/login')
+        .send({ email: 'viewer@test.local', password: 'Wrong-passw0rd' })
+        .expect(401);
+    }
+    const sixth = await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'viewer@test.local', password: TEST_PASSWORD })
+      .expect(423);
+    expect(sixth.body.error.message).toBe(
+      'Too many attempts. Try again in 15 minutes.',
+    );
+
+    clock.advance(15 * 60_000 + 1000);
+    await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'viewer@test.local', password: TEST_PASSWORD })
+      .expect(200);
+    const u = await prisma.user.findUniqueOrThrow({
+      where: { email: 'viewer@test.local' },
+    });
+    expect(u.failedLoginCount).toBe(0);
+    expect(u.lockedUntil).toBeNull();
+  });
+
+  it('successful login resets the failure counter', async () => {
+    await ensureUser(app, 'viewer');
+    for (let i = 0; i < 4; i++) {
+      await http()
+        .post('/api/v1/auth/login')
+        .send({ email: 'viewer@test.local', password: 'Wrong-passw0rd' });
+    }
+    await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'viewer@test.local', password: TEST_PASSWORD })
+      .expect(200);
+    const u = await prisma.user.findUniqueOrThrow({
+      where: { email: 'viewer@test.local' },
+    });
+    expect(u.failedLoginCount).toBe(0);
+  });
+
+  it('a disabled user cannot log in (401)', async () => {
+    await ensureUser(app, 'viewer', { status: 'DISABLED' });
+    const res = await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'viewer@test.local', password: TEST_PASSWORD })
+      .expect(401);
+    expect(res.body.error.message).toBe(BAD_CREDENTIALS);
+  });
+
+  it('a disabled user loses access on the next request', async () => {
+    const { token, user } = await loginAs(app, 'viewer');
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { status: 'DISABLED' },
+    });
+    const res = await http()
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(401);
+    expect(res.body.error.message).toBe(SESSION_ENDED);
+  });
+
+  it('rejects an invalid login body with field errors', async () => {
+    const res = await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'not-an-email' })
+      .expect(400);
+    expect(Object.keys(res.body.error.fields)).toEqual(
+      expect.arrayContaining(['email', 'password']),
+    );
+  });
+
+  it('refresh without X-Requested-With returns 403', async () => {
+    const { cookie } = await loginAs(app, 'viewer');
+    await http().post('/api/v1/auth/refresh').set('Cookie', cookie).expect(403);
+  });
+
+  it('refresh without a cookie returns 401', async () => {
+    await http()
+      .post('/api/v1/auth/refresh')
+      .set('X-Requested-With', 'kafala')
+      .expect(401);
+  });
+
+  it('refresh rotates the cookie and returns a usable access token', async () => {
+    const { cookie, user } = await loginAs(app, 'viewer');
+    const res = await refresh(cookie).expect(200);
+    const next = refreshCookie(res);
+    expect(next).toMatch(/^kafala_rt=/);
+    expect(next).not.toBe(cookie);
+    expect(res.body.data.user).toEqual(user);
+    await http()
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${res.body.data.accessToken}`)
+      .expect(200);
+    await refresh(next).expect(200);
+  });
+
+  it('the same old cookie within 10s returns 200 with the same successor (concurrent tabs)', async () => {
+    const { cookie } = await loginAs(app, 'viewer');
+    const first = await refresh(cookie).expect(200);
+    clock.advance(5_000);
+    const second = await refresh(cookie).expect(200);
+    expect(refreshCookie(second)).toBe(refreshCookie(first));
+    await http()
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${second.body.data.accessToken}`)
+      .expect(200);
+    // The successor is still good.
+    await refresh(refreshCookie(first)).expect(200);
+  });
+
+  it('two truly concurrent refreshes with the same cookie both succeed with the same successor', async () => {
+    const { cookie } = await loginAs(app, 'viewer');
+    const [a, b] = await Promise.all([refresh(cookie), refresh(cookie)]);
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    expect(refreshCookie(a)).toBe(refreshCookie(b));
+  });
+
+  it('the old cookie after 10s is reuse: 401, and the whole family (successor too) is revoked', async () => {
+    const { cookie, user } = await loginAs(app, 'viewer');
+    const first = await refresh(cookie).expect(200);
+    const successor = refreshCookie(first);
+    clock.advance(11_000);
+    const reuse = await refresh(cookie).expect(401);
+    expect(reuse.body.error.message).toBe(SESSION_ENDED);
+    await refresh(successor).expect(401);
+    const live = await prisma.refreshToken.count({
+      where: { userId: user.id, revokedAt: null },
+    });
+    expect(live).toBe(0);
+  });
+
+  it('logout returns 204, clears the cookie, and refresh then returns 401', async () => {
+    const { cookie, token } = await loginAs(app, 'viewer');
+    const res = await http()
+      .post('/api/v1/auth/logout')
+      .set('X-Requested-With', 'kafala')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Cookie', cookie)
+      .expect(204);
+    const cleared = (res.headers['set-cookie'] as unknown as string[]).find(
+      (c) => c.startsWith('kafala_rt='),
+    )!;
+    expect(cleared).toMatch(/Expires=Thu, 01 Jan 1970/);
+    expect(cleared).toMatch(/Path=\/api\/v1\/auth/);
+    await refresh(cookie).expect(401);
+  });
+
+  it('logout-all bumps token_version: an existing access token returns 401 and refresh tokens die', async () => {
+    const { cookie, token, user } = await loginAs(app, 'viewer');
+    await http()
+      .post('/api/v1/auth/logout-all')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(204);
+    const res = await http()
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(401);
+    expect(res.body.error.message).toBe(SESSION_ENDED);
+    await refresh(cookie).expect(401);
+    const u = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(u.tokenVersion).toBe(1);
+  });
+
+  it('mustChangePassword: other routes are 403 PASSWORD_CHANGE_REQUIRED until the password is changed', async () => {
+    await ensureUser(app, 'hr', { mustChangePassword: true });
+    const login = await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'hr@test.local', password: TEST_PASSWORD })
+      .expect(200);
+    expect(login.body.data.user.mustChangePassword).toBe(true);
+    const token = login.body.data.accessToken as string;
+    const auth = { Authorization: `Bearer ${token}` };
+
+    const blocked = await http()
+      .get('/api/v1/test-probe')
+      .set(auth)
+      .expect(403);
+    expect(blocked.body.error.code).toBe('PASSWORD_CHANGE_REQUIRED');
+    await http().post('/api/v1/auth/logout-all').set(auth).expect(403);
+    await http().get('/api/v1/auth/me').set(auth).expect(200);
+
+    // Password rule.
+    const weak = await http()
+      .post('/api/v1/auth/change-password')
+      .set(auth)
+      .send({ currentPassword: TEST_PASSWORD, newPassword: 'onlyletters' })
+      .expect(400);
+    expect(weak.body.error.fields.newPassword).toBe(
+      'Use at least 10 characters, with letters and digits.',
+    );
+    await http()
+      .post('/api/v1/auth/change-password')
+      .set(auth)
+      .send({ currentPassword: TEST_PASSWORD, newPassword: 'short1' })
+      .expect(400);
+    const wrongCurrent = await http()
+      .post('/api/v1/auth/change-password')
+      .set(auth)
+      .send({
+        currentPassword: 'Not-the-passw0rd',
+        newPassword: 'Brand-new-passw0rd',
+      })
+      .expect(400);
+    expect(wrongCurrent.body.error.fields.currentPassword).toBeDefined();
+
+    const changed = await http()
+      .post('/api/v1/auth/change-password')
+      .set(auth)
+      .send({
+        currentPassword: TEST_PASSWORD,
+        newPassword: 'Brand-new-passw0rd',
+      })
+      .expect(204);
+    const newCookie = refreshCookie(changed);
+    expect(newCookie).toMatch(/^kafala_rt=/);
+
+    // token_version was bumped: the old access token is dead, the old refresh cookie too.
+    await http().get('/api/v1/auth/me').set(auth).expect(401);
+    await refresh(refreshCookie(login)).expect(401);
+
+    const fresh = await refresh(newCookie).expect(200);
+    expect(fresh.body.data.user.mustChangePassword).toBe(false);
+    await http()
+      .get('/api/v1/test-probe')
+      .set('Authorization', `Bearer ${fresh.body.data.accessToken}`)
+      .expect(200);
+
+    await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'hr@test.local', password: 'Brand-new-passw0rd' })
+      .expect(200);
+  });
+
+  it('writes auth.login, auth.login_failed, auth.refresh_reuse, auth.logout_all and auth.password_changed audit rows', async () => {
+    const userId = await ensureUser(app, 'viewer');
+    await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'viewer@test.local', password: 'Wrong-passw0rd' })
+      .expect(401);
+    await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'ghost@test.local', password: 'Wrong-passw0rd' })
+      .expect(401);
+    const { cookie, token } = await loginAs(app, 'viewer');
+    await refresh(cookie).expect(200);
+    clock.advance(11_000);
+    await refresh(cookie).expect(401);
+    await http()
+      .post('/api/v1/auth/change-password')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        currentPassword: TEST_PASSWORD,
+        newPassword: 'Brand-new-passw0rd',
+      })
+      .expect(204);
+    const { body } = await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'viewer@test.local', password: 'Brand-new-passw0rd' })
+      .expect(200);
+    await http()
+      .post('/api/v1/auth/logout-all')
+      .set('Authorization', `Bearer ${body.data.accessToken}`)
+      .expect(204);
+
+    const rows = await prisma.auditLog.findMany({ orderBy: { id: 'asc' } });
+    const actions = rows.map((r) => r.action);
+    expect(actions).toEqual(
+      expect.arrayContaining([
+        'auth.login',
+        'auth.login_failed',
+        'auth.refresh_reuse',
+        'auth.password_changed',
+        'auth.logout_all',
+      ]),
+    );
+    const failed = rows.filter((r) => r.action === 'auth.login_failed');
+    expect(failed).toHaveLength(2);
+    expect(failed[0].actorId).toBe(userId);
+    expect(failed[1].actorId).toBeNull();
+    expect(rows.find((r) => r.action === 'auth.refresh_reuse')!.actorId).toBe(
+      userId,
+    );
+    for (const r of rows)
+      expect(JSON.stringify(r.changes ?? {})).not.toMatch(/passw0rd/i);
+  });
+});

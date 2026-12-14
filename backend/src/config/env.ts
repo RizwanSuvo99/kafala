@@ -1,5 +1,5 @@
 import { plainToInstance, Transform } from 'class-transformer';
-import { IsBoolean, IsInt, IsOptional, IsString, Max, Min, MinLength, validateSync } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, Matches, Max, Min, MinLength, validateSync } from 'class-validator';
 
 const toBool = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? ['true', '1'].includes(value.toLowerCase()) : value;
@@ -13,6 +13,12 @@ export class Env {
   @IsString()
   @MinLength(32, { message: 'JWT_ACCESS_SECRET must be at least 32 characters' })
   JWT_ACCESS_SECRET: string;
+
+  /** Access token lifetime (jsonwebtoken / ms format, e.g. '15m', '30s'). */
+  @Transform(({ value }) => (value === undefined || value === '' ? '15m' : value))
+  @IsString()
+  @Matches(/^\d+(ms|s|m|h|d)?$/, { message: "JWT_ACCESS_TTL must look like '15m', '30s' or '900'" })
+  JWT_ACCESS_TTL: string = '15m';
 
   @Transform(toBool)
   @IsBoolean()

@@ -8,6 +8,7 @@ import { RequestLogInterceptor } from './common/interceptors/request-log.interce
 import { DatabaseModule } from './database/database.module.js';
 import { HealthModule } from './health/health.module.js';
 import { FinanceModule } from './finance/finance.module.js';
+import { AuthModule } from './auth/auth.module.js';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { FinanceModule } from './finance/finance.module.js';
     DatabaseModule,
     HealthModule,
     FinanceModule,
+    AuthModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

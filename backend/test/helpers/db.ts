@@ -17,11 +17,24 @@ export function createTestPrisma(): PrismaClient {
   return new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
 }
 
+/** The only databases resetDb() may wipe (Vitest e2e and Playwright). */
+export const RESETTABLE_DATABASES = ['kafala_test', 'kafala_e2e'] as const;
+
 /**
  * Empties every application table (everything except `_prisma_migrations`) and restarts
  * identities plus the three code sequences, so each test starts from a clean database.
+ * Throws (before running any statement) unless the connected database is in RESETTABLE_DATABASES.
  */
 export async function resetDb(prisma: PrismaClient): Promise<void> {
+  // Guard against a misconfigured URL: never truncate the dev (or any other) database.
+  const [{ db }] = await prisma.$queryRaw<
+    { db: string }[]
+  >`SELECT current_database() AS db`;
+  if (!(RESETTABLE_DATABASES as readonly string[]).includes(db)) {
+    throw new Error(
+      `resetDb: refusing to reset database "${db}"; only ${RESETTABLE_DATABASES.join(', ')} may be reset.`,
+    );
+  }
   const rows = await prisma.$queryRaw<{ tablename: string }[]>`
     SELECT tablename FROM pg_tables
     WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;

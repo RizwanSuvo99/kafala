@@ -246,7 +246,8 @@ describe('database schema (e2e, kafala_test)', () => {
       process.env.TZ = 'Pacific/Kiritimati'; // UTC+14
     });
     afterAll(() => {
-      process.env.TZ = originalTz;
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
     });
 
     it("round-trips '2026-12-05' unchanged", async () => {

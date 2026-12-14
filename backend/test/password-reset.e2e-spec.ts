@@ -158,11 +158,55 @@ describe('password reset (e2e)', () => {
     await reset(tokenOf(sent[1].link), 'Third-pass-1234').expect(400);
   });
 
+  it('reset is refused (400) once the user is disabled', async () => {
+    const id = await ensureUser(app, 'finance');
+    await forgot('finance@test.local');
+    await prisma.user.update({ where: { id }, data: { status: 'DISABLED' } });
+    const res = await reset(tokenOf(sent[0].link)).expect(400);
+    expect(res.body.error.message).toBe(INVALID);
+  });
+
   it('createResetLink issues a working link', async () => {
     const id = await ensureUser(app, 'finance');
     const link = await app.get(PasswordResetService).createResetLink(id);
     expect(link).toContain('/reset-password?token=');
     await reset(tokenOf(link)).expect(204);
+  });
+});
+
+describe('forgot-password mail delivery', () => {
+  it('does not wait for, or surface failures of, the mailer', async () => {
+    let calls = 0;
+    const app = await createTestApp({
+      overrides: [
+        {
+          provide: MAILER,
+          useValue: {
+            sendReset: () => {
+              calls++;
+              return new Promise((_, reject) =>
+                setTimeout(() => reject(new Error('smtp down')), 1500),
+              );
+            },
+          },
+        },
+      ],
+    });
+    try {
+      const prisma = app.get(PrismaService);
+      await resetDb(prisma);
+      await seedReference(prisma);
+      await ensureUser(app, 'finance');
+      const t0 = Date.now();
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/forgot-password')
+        .send({ email: 'finance@test.local' })
+        .expect(202);
+      expect(Date.now() - t0).toBeLessThan(1000);
+      expect(calls).toBe(1);
+    } finally {
+      await app.close();
+    }
   });
 });
 

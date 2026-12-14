@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes } from 'node:crypto';
 import { CLOCK, type Clock } from '../common/clock.js';
@@ -15,6 +15,8 @@ const sha256 = (raw: string) => createHash('sha256').update(raw).digest('hex');
 
 @Injectable()
 export class PasswordResetService {
+  private readonly logger = new Logger(PasswordResetService.name);
+
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(PasswordService) private readonly passwords: PasswordService,
@@ -53,7 +55,6 @@ export class PasswordResetService {
   async forgot(email: string, meta: TokenMeta): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user || user.status !== 'ACTIVE') {
-      this.newToken(); // similar CPU work either way
       return;
     }
     const link = await this.createResetLink(user.id);
@@ -67,11 +68,13 @@ export class PasswordResetService {
         ip: meta.ip ?? null,
       },
     });
-    try {
-      await this.mailer.sendReset(user.email, link);
-    } catch {
-      // Never reveal delivery problems to the caller.
-    }
+    // Not awaited: an SMTP round-trip must not make this path measurably slower than the
+    // unknown-user path. Delivery failures are logged, never surfaced to the caller.
+    void this.mailer.sendReset(user.email, link).catch((err: unknown) => {
+      this.logger.error(
+        `Could not send password reset email: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
   }
 
   async reset(
@@ -88,7 +91,18 @@ export class PasswordResetService {
         WHERE token_hash = ${tokenHash} FOR UPDATE`;
       const row = rows[0];
       const now = this.clock.now();
-      if (!row || row.used_at || row.expires_at <= now) {
+      const owner = row
+        ? await tx.user.findUnique({
+            where: { id: row.user_id },
+            select: { status: true },
+          })
+        : null;
+      if (
+        !row ||
+        row.used_at ||
+        row.expires_at <= now ||
+        owner?.status !== 'ACTIVE'
+      ) {
         const message = RESET_INVALID;
         throw new BadRequestException({ message, fields: { token: message } });
       }

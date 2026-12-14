@@ -3,7 +3,7 @@
 | # | Task | Status | Evidence |
 |---|------|--------|----------|
 | 1 | Dedicated Postgres container | done | `docker compose ps`: kafala-postgres healthy on 127.0.0.1:5440; `psql -U kafala_app` => `kafala_app \| f`; 4 DBs owned by kafala_app; other containers unchanged |
-| 2 | NestJS skeleton with cross-cutting concerns | pending | |
+| 2 | NestJS skeleton with cross-cutting concerns | done | `cd backend && npm test`: 14 passed (unit); `npm run test:e2e`: 5 passed (health, 404 envelope, helmet, swagger, 429 throttle); `npm run build` clean; RED first (e2e failed before implementation) |
 | 3 | Prisma schema and first migration | pending | |
 | 4 | Seeds (reference data, admin, sample data) | pending | |
 | 5 | Installment plan service (finance) | pending | |

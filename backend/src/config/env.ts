@@ -1,0 +1,68 @@
+import { plainToInstance, Transform } from 'class-transformer';
+import { IsBoolean, IsInt, IsOptional, IsString, Max, Min, MinLength, validateSync } from 'class-validator';
+
+const toBool = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? ['true', '1'].includes(value.toLowerCase()) : value;
+
+/** Validated environment. The app fails fast at boot when any value is invalid. */
+export class Env {
+  @IsString()
+  @MinLength(1)
+  DATABASE_URL: string;
+
+  @IsString()
+  @MinLength(32, { message: 'JWT_ACCESS_SECRET must be at least 32 characters' })
+  JWT_ACCESS_SECRET: string;
+
+  @Transform(toBool)
+  @IsBoolean()
+  REFRESH_COOKIE_SECURE: boolean;
+
+  /** Comma-separated list of allowed browser origins. */
+  @IsString()
+  @MinLength(1)
+  CORS_ORIGINS: string;
+
+  @IsString()
+  @MinLength(1)
+  APP_TIMEZONE: string = 'Asia/Riyadh';
+
+  @Transform(toBool)
+  @IsBoolean()
+  ALLOW_SAMPLE_RESET: boolean;
+
+  @Transform(({ value }) => (value === undefined || value === '' ? 4000 : Number(value)))
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  PORT: number = 4000;
+
+  /** Requests per minute per client. */
+  @Transform(({ value }) => (value === undefined || value === '' ? 100 : Number(value)))
+  @IsInt()
+  @Min(1)
+  THROTTLE_LIMIT: number = 100;
+
+  @IsOptional()
+  @IsString()
+  NODE_ENV?: string;
+
+  @IsOptional()
+  @IsString()
+  SWAGGER?: string;
+}
+
+export function validateEnv(config: Record<string, unknown>): Env {
+  const env = plainToInstance(Env, config, { enableImplicitConversion: false, exposeDefaultValues: true });
+  const errors = validateSync(env, { skipMissingProperties: false });
+  if (errors.length > 0) {
+    const lines = errors.map((e) => `${e.property}: ${Object.values(e.constraints ?? {}).join('; ')}`);
+    throw new Error(`Invalid environment configuration:\n  ${lines.join('\n  ')}`);
+  }
+  try {
+    new Intl.DateTimeFormat('en-CA', { timeZone: env.APP_TIMEZONE });
+  } catch {
+    throw new Error(`Invalid environment configuration:\n  APP_TIMEZONE: unknown time zone "${env.APP_TIMEZONE}"`);
+  }
+  return env;
+}

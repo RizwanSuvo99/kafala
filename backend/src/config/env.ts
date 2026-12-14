@@ -49,6 +49,12 @@ export class Env {
   @Min(1)
   THROTTLE_LIMIT: number = 100;
 
+  /** Requests per minute per client on login / change-password (and later forgot-password). */
+  @Transform(({ value }) => (value === undefined || value === '' ? 5 : Number(value)))
+  @IsInt()
+  @Min(1)
+  LOGIN_THROTTLE_LIMIT: number = 5;
+
   @IsOptional()
   @IsString()
   NODE_ENV?: string;

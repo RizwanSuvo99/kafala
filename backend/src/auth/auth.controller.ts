@@ -15,6 +15,7 @@ import type { CookieOptions, Request, Response } from 'express';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import {
   AllowWhilePasswordChangeRequired,
+  AuthRateLimit,
   Public,
 } from '../common/decorators/public.decorator.js';
 import { ok } from '../common/envelope.js';
@@ -68,6 +69,7 @@ export class AuthController {
   }
 
   @Public()
+  @AuthRateLimit()
   @Post('login')
   @HttpCode(200)
   @ApiOperation({
@@ -137,6 +139,7 @@ export class AuthController {
   }
 
   @AllowWhilePasswordChangeRequired()
+  @AuthRateLimit()
   @Post('change-password')
   @HttpCode(204)
   @ApiBearerAuth()

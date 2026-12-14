@@ -150,6 +150,128 @@ describe('auth (e2e)', () => {
     expect(u.lockedUntil).toBeNull();
   });
 
+  it('parallel wrong-password logins cannot bypass the lockout counter', async () => {
+    await ensureUser(app, 'viewer');
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        http()
+          .post('/api/v1/auth/login')
+          .send({ email: 'viewer@test.local', password: 'Wrong-passw0rd' }),
+      ),
+    );
+    for (const r of results) expect([401, 423]).toContain(r.status);
+    const res = await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'viewer@test.local', password: TEST_PASSWORD })
+      .expect(423);
+    expect(res.body.error.message).toBe(
+      'Too many attempts. Try again in 15 minutes.',
+    );
+    const u = await prisma.user.findUniqueOrThrow({
+      where: { email: 'viewer@test.local' },
+    });
+    expect(u.failedLoginCount).toBeGreaterThanOrEqual(5);
+    expect(u.lockedUntil!.getTime()).toBeGreaterThan(clock.now().getTime());
+  });
+
+  it('after a lock expires, one more failure starts a fresh count instead of re-locking', async () => {
+    await ensureUser(app, 'viewer');
+    for (let i = 0; i < 5; i++) {
+      await http()
+        .post('/api/v1/auth/login')
+        .send({ email: 'viewer@test.local', password: 'Wrong-passw0rd' });
+    }
+    clock.advance(15 * 60_000 + 1000);
+    await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'viewer@test.local', password: 'Wrong-passw0rd' })
+      .expect(401);
+    const u = await prisma.user.findUniqueOrThrow({
+      where: { email: 'viewer@test.local' },
+    });
+    expect(u.failedLoginCount).toBe(1);
+    await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'viewer@test.local', password: TEST_PASSWORD })
+      .expect(200);
+  });
+
+  it('change-password: 5 wrong current passwords lock the account, end the session and audit', async () => {
+    const { token, cookie, user } = await loginAs(app, 'viewer');
+    const auth = { Authorization: `Bearer ${token}` };
+    const attempt = () =>
+      http()
+        .post('/api/v1/auth/change-password')
+        .set(auth)
+        .send({
+          currentPassword: 'Not-the-passw0rd',
+          newPassword: 'Brand-new-passw0rd',
+        });
+    for (let i = 0; i < 4; i++) await attempt().expect(400);
+    const fifth = await attempt().expect(423);
+    expect(fifth.body.error.message).toBe(
+      'Too many attempts. Try again in 15 minutes.',
+    );
+
+    await http().get('/api/v1/auth/me').set(auth).expect(401);
+    await refresh(cookie).expect(401);
+    await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'viewer@test.local', password: TEST_PASSWORD })
+      .expect(423);
+    const failed = await prisma.auditLog.count({
+      where: { action: 'auth.password_change_failed', actorId: user.id },
+    });
+    expect(failed).toBe(5);
+  });
+
+  it('change-password: parallel wrong attempts still lock the account', async () => {
+    const { token } = await loginAs(app, 'viewer');
+    await Promise.all(
+      Array.from({ length: 8 }, () =>
+        http()
+          .post('/api/v1/auth/change-password')
+          .set('Authorization', `Bearer ${token}`)
+          .send({
+            currentPassword: 'Not-the-passw0rd',
+            newPassword: 'Brand-new-passw0rd',
+          }),
+      ),
+    );
+    await http()
+      .post('/api/v1/auth/login')
+      .send({ email: 'viewer@test.local', password: TEST_PASSWORD })
+      .expect(423);
+  });
+
+  it('change-password is refused with 423 while the account is locked', async () => {
+    const { token } = await loginAs(app, 'viewer');
+    await prisma.user.update({
+      where: { email: 'viewer@test.local' },
+      data: { lockedUntil: new Date(clock.now().getTime() + 60_000) },
+    });
+    await http()
+      .post('/api/v1/auth/change-password')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        currentPassword: TEST_PASSWORD,
+        newPassword: 'Brand-new-passw0rd',
+      })
+      .expect(423);
+  });
+
+  it('change-password rejects a new password equal to the current one', async () => {
+    const { token } = await loginAs(app, 'viewer');
+    const res = await http()
+      .post('/api/v1/auth/change-password')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ currentPassword: TEST_PASSWORD, newPassword: TEST_PASSWORD })
+      .expect(400);
+    expect(res.body.error.fields.newPassword).toBe(
+      'Choose a password different from your current one.',
+    );
+  });
+
   it('successful login resets the failure counter', async () => {
     await ensureUser(app, 'viewer');
     for (let i = 0; i < 4; i++) {
@@ -414,5 +536,53 @@ describe('auth (e2e)', () => {
     );
     for (const r of rows)
       expect(JSON.stringify(r.changes ?? {})).not.toMatch(/passw0rd/i);
+  });
+});
+
+describe('auth rate limits (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaService;
+
+  beforeAll(async () => {
+    app = await createTestApp({ loginThrottleLimit: 3 });
+    prisma = app.get(PrismaService);
+    await resetDb(prisma);
+    await seedReference(prisma);
+  });
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('POST /auth/login returns 429 once the per-minute limit is exceeded', async () => {
+    const server = app.getHttpServer();
+    for (let i = 0; i < 3; i++) {
+      await request(server)
+        .post('/api/v1/auth/login')
+        .send({ email: 'x@test.local', password: 'Wrong-passw0rd' })
+        .expect(401);
+    }
+    const res = await request(server)
+      .post('/api/v1/auth/login')
+      .send({ email: 'x@test.local', password: 'Wrong-passw0rd' })
+      .expect(429);
+    expect(res.body.error.status).toBe(429);
+    // Other routes are not affected by the login limit.
+    await request(server).get('/api/v1/health').expect(200);
+  });
+
+  it('POST /auth/change-password returns 429 once the per-minute limit is exceeded', async () => {
+    await ensureUser(app, 'viewer');
+    // loginAs would consume login quota; sign a session directly through the service instead.
+    const { AuthService } = await import('../src/auth/auth.service.js');
+    const session = await app
+      .get(AuthService)
+      .login('viewer@test.local', TEST_PASSWORD, {});
+    const send = () =>
+      request(app.getHttpServer())
+        .post('/api/v1/auth/change-password')
+        .set('Authorization', `Bearer ${session.accessToken}`)
+        .send({ currentPassword: TEST_PASSWORD, newPassword: TEST_PASSWORD });
+    for (let i = 0; i < 3; i++) await send().expect(400);
+    await send().expect(429);
   });
 });

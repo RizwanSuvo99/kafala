@@ -109,29 +109,21 @@ export class AuthService {
       throw new UnauthorizedException(BAD_CREDENTIALS);
     }
     if (user.lockedUntil && user.lockedUntil > now) {
+      // Same work as a real attempt, so a locked account does not answer measurably faster.
+      await this.passwords.verifyDummy(password);
       throw new HttpException(LOCKED_MESSAGE, HttpStatus.LOCKED);
     }
 
     const ok = await this.passwords.verify(user.passwordHash, password);
     if (!ok) {
-      const count = user.failedLoginCount + 1;
-      const lock = count >= MAX_FAILED_LOGINS;
       await this.prisma.tx(async (tx) => {
-        await tx.user.update({
-          where: { id: user.id },
-          data: lock
-            ? {
-                failedLoginCount: 0,
-                lockedUntil: new Date(now.getTime() + LOCK_MS),
-              }
-            : { failedLoginCount: count, lockedUntil: null },
-        });
+        const { lockedNow } = await this.recordFailure(tx, user.id, now);
         await this.audit(
           tx,
           user.id,
           'auth.login_failed',
           user.id,
-          lock
+          lockedNow
             ? 'Sign-in failed; account locked for 15 minutes.'
             : 'Sign-in failed (wrong password).',
           meta,
@@ -152,14 +144,59 @@ export class AuthService {
     }
 
     const refreshToken = await this.prisma.tx(async (tx) => {
-      await tx.user.update({
-        where: { id: user.id },
+      // Only clear the counter if no lock was set meanwhile by a parallel failed attempt.
+      const cleared = await tx.user.updateMany({
+        where: {
+          id: user.id,
+          OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }],
+        },
         data: { failedLoginCount: 0, lockedUntil: null, lastLoginAt: now },
       });
+      if (cleared.count === 0) return null;
       await this.audit(tx, user.id, 'auth.login', user.id, 'Signed in.', meta);
       return this.tokens.issue(user.id, meta, tx);
     });
+    if (refreshToken === null) {
+      throw new HttpException(LOCKED_MESSAGE, HttpStatus.LOCKED);
+    }
     return this.session(user.id, refreshToken);
+  }
+
+  /**
+   * Atomically counts one failed password check (login or change-password). Concurrent failures
+   * serialize on the row lock, so none is lost. A lock that has expired starts a fresh count; an
+   * active lock is never cleared or extended here. Locks for LOCK_MS once the count reaches
+   * MAX_FAILED_LOGINS. `lockedNow` is true only for the failure that set the lock.
+   */
+  private async recordFailure(
+    db: Db,
+    userId: string,
+    now: Date,
+  ): Promise<{ count: number; lockedNow: boolean }> {
+    const lockUntil = new Date(now.getTime() + LOCK_MS);
+    const rows = await db.$queryRaw<
+      { failed_login_count: number; locked_now: boolean }[]
+    >`
+      WITH prev AS (
+        SELECT id, failed_login_count, locked_until,
+               (locked_until IS NOT NULL AND locked_until <= ${now}) AS expired
+        FROM users WHERE id = ${userId}::uuid FOR UPDATE
+      ), next AS (
+        SELECT id, locked_until, expired,
+               CASE WHEN expired THEN 1 ELSE failed_login_count + 1 END AS cnt
+        FROM prev
+      )
+      UPDATE users u SET
+        failed_login_count = next.cnt,
+        locked_until = CASE
+          WHEN next.cnt >= ${MAX_FAILED_LOGINS} AND (next.locked_until IS NULL OR next.expired)
+            THEN ${lockUntil}
+          ELSE u.locked_until END
+      FROM next WHERE u.id = next.id
+      RETURNING u.failed_login_count,
+        (next.cnt >= ${MAX_FAILED_LOGINS} AND (next.locked_until IS NULL OR next.expired)) AS locked_now`;
+    const r = rows[0];
+    return { count: r.failed_login_count, lockedNow: r.locked_now };
   }
 
   async refresh(raw: string | undefined, meta: TokenMeta): Promise<Session> {
@@ -198,14 +235,48 @@ export class AuthService {
     newPassword: string,
     meta: TokenMeta,
   ): Promise<string> {
+    const now = this.clock.now();
     const row = await this.prisma.user.findUniqueOrThrow({
       where: { id: user.id },
     });
+    if (row.lockedUntil && row.lockedUntil > now) {
+      throw new HttpException(LOCKED_MESSAGE, HttpStatus.LOCKED);
+    }
     if (!(await this.passwords.verify(row.passwordHash, currentPassword))) {
+      const lockedNow = await this.prisma.tx(async (tx) => {
+        const r = await this.recordFailure(tx, user.id, now);
+        if (r.lockedNow) {
+          // Treat as a stolen session: end every session of this user.
+          await tx.user.update({
+            where: { id: user.id },
+            data: { tokenVersion: { increment: 1 } },
+          });
+          await this.tokens.revokeAllForUser(user.id, tx);
+        }
+        await this.audit(
+          tx,
+          user.id,
+          'auth.password_change_failed',
+          user.id,
+          r.lockedNow
+            ? 'Password change failed; account locked for 15 minutes and signed out everywhere.'
+            : 'Password change failed (wrong current password).',
+          meta,
+        );
+        return r.lockedNow;
+      });
+      if (lockedNow) throw new HttpException(LOCKED_MESSAGE, HttpStatus.LOCKED);
       const message = 'Current password is incorrect.';
       throw new BadRequestException({
         message,
         fields: { currentPassword: message },
+      });
+    }
+    if (newPassword === currentPassword) {
+      const message = 'Choose a password different from your current one.';
+      throw new BadRequestException({
+        message,
+        fields: { newPassword: message },
       });
     }
     const passwordHash = await this.passwords.hash(newPassword);
@@ -215,6 +286,7 @@ export class AuthService {
         data: {
           passwordHash,
           mustChangePassword: false,
+          failedLoginCount: 0,
           tokenVersion: { increment: 1 },
         },
       });

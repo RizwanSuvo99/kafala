@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, Reflector } from '@nestjs/core';
+import { AUTH_RATE_LIMIT } from './common/decorators/public.decorator.js';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { validateEnv } from './config/env.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
@@ -15,7 +16,20 @@ import { AuthModule } from './auth/auth.module.js';
     ConfigModule.forRoot({ isGlobal: true, validate: (c) => validateEnv(c) as unknown as Record<string, unknown> }),
     ThrottlerModule.forRootAsync({
       // Read at app-creation time (not import time) so tests can set THROTTLE_LIMIT per app.
-      useFactory: () => [{ ttl: 60_000, limit: validateEnv(process.env).THROTTLE_LIMIT }],
+      useFactory: () => {
+        const env = validateEnv(process.env);
+        const reflector = new Reflector();
+        return [
+          { name: 'default', ttl: 60_000, limit: env.THROTTLE_LIMIT },
+          // Strict limit, only on routes marked @AuthRateLimit() (login, change-password).
+          {
+            name: 'auth',
+            ttl: 60_000,
+            limit: env.LOGIN_THROTTLE_LIMIT,
+            skipIf: (ctx) => !reflector.get<boolean>(AUTH_RATE_LIMIT, ctx.getHandler()),
+          },
+        ];
+      },
     }),
     DatabaseModule,
     HealthModule,

@@ -9,6 +9,9 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   configureApp(app);
   const config = app.get<ConfigService<Env, true>>(ConfigService);
-  await app.listen(config.get('PORT', { infer: true }));
+  const port = config.get('PORT', { infer: true });
+  // HOST defaults to 127.0.0.1 in production (validateEnv); unset elsewhere = every interface, as before.
+  const host = config.get('HOST', { infer: true });
+  await (host ? app.listen(port, host) : app.listen(port));
 }
 await bootstrap();

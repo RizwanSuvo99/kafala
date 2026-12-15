@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from '@/components/StoreProvider';
 import { AuthFrame, Button, Field, inputClass } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -11,6 +11,14 @@ export default function ForgotPasswordPage() {
   const [pending, setPending] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState(null);
+  // false when the server sends no reset email (production without SMTP): an admin creates the link instead.
+  const [emailEnabled, setEmailEnabled] = useState(true);
+
+  useEffect(() => {
+    let live = true;
+    api.get('/auth/forgot-password').then((r) => { if (live && r?.data?.resetEmailEnabled === false) setEmailEnabled(false); }, () => {});
+    return () => { live = false; };
+  }, []);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -29,7 +37,12 @@ export default function ForgotPasswordPage() {
 
   return (
     <AuthFrame title={t('Forgot password?')}>
-      {sent ? (
+      {!emailEnabled ? (
+        <div className="flex flex-col gap-4">
+          <p role="status" className="text-sm text-stone-700">{t('Ask an administrator for a reset link.')}</p>
+          <Link href="/login" className="text-center text-sm text-brand-800 hover:underline">{t('Back to sign in')}</Link>
+        </div>
+      ) : sent ? (
         <div className="flex flex-col gap-4">
           <p role="status" className="text-sm text-stone-700">{t('If an account exists for that email, a link to reset the password has been sent. The link works for 1 hour.')}</p>
           <Link href="/login" className="text-center text-sm text-brand-800 hover:underline">{t('Back to sign in')}</Link>

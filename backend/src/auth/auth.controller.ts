@@ -30,6 +30,7 @@ import { AuthService, type Session } from './auth.service.js';
 import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { PasswordResetService } from './password-reset.service.js';
+import { resetEmailEnabled } from './mailer.js';
 import { PreferencesDto } from './dto/preferences.dto.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
 import { LoginDto } from './dto/login.dto.js';
@@ -186,6 +187,21 @@ export class AuthController {
     res.cookie(REFRESH_COOKIE, refreshToken, {
       ...this.cookieOptions(),
       maxAge: REFRESH_TTL_MS,
+    });
+  }
+
+  @Public()
+  @Get('forgot-password')
+  @ApiOperation({
+    summary: 'Whether reset emails are sent (false in production without SMTP: ask an admin for a link)',
+  })
+  forgotPasswordOptions() {
+    // The same answer for everyone; it never depends on an account. GET /settings carries the same flag.
+    return ok({
+      resetEmailEnabled: resetEmailEnabled({
+        NODE_ENV: this.config.get('NODE_ENV', { infer: true }),
+        SMTP_URL: this.config.get('SMTP_URL', { infer: true }),
+      }),
     });
   }
 

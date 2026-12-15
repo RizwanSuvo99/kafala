@@ -163,6 +163,22 @@ describe('forgot and reset pages', () => {
     expect(await screen.findByText(/If an account exists for that email/)).toBeTruthy();
   });
 
+  it('forgot password says to ask an administrator when the server sends no reset email', async () => {
+    vi.stubGlobal('fetch', server({ 'GET /auth/forgot-password': () => json(200, { data: { resetEmailEnabled: false } }) }));
+    inStore(<ForgotPage />);
+    expect(await screen.findByText('Ask an administrator for a reset link.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Send reset link' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Back to sign in' }).getAttribute('href')).toBe('/login');
+  });
+
+  it('forgot password keeps the form when reset emails are enabled', async () => {
+    vi.stubGlobal('fetch', server({ 'GET /auth/forgot-password': () => json(200, { data: { resetEmailEnabled: true } }) }));
+    inStore(<ForgotPage />);
+    await waitFor(() => expect(calls('GET /auth/forgot-password')).toHaveLength(1));
+    expect(screen.getByRole('button', { name: 'Send reset link' })).toBeTruthy();
+    expect(screen.queryByText('Ask an administrator for a reset link.')).toBeNull();
+  });
+
   it('reset password posts the token and returns to /login with a notice', async () => {
     nav.search = 'token=abc123';
     vi.stubGlobal('fetch', server({ 'POST /auth/reset-password': () => json(204) }));

@@ -23,6 +23,7 @@ export const ROUTES: RouteSpec[] = [
   { method: 'get', path: '/auth/me', permission: 'any' },
   { method: 'patch', path: '/auth/me/preferences', permission: 'any' },
   { method: 'post', path: '/auth/change-password', permission: 'any', freshLogin: true },
+  { method: 'get', path: '/auth/forgot-password', permission: 'public' },
   { method: 'post', path: '/auth/forgot-password', permission: 'public' },
   { method: 'post', path: '/auth/reset-password', permission: 'public' },
   // users and roles

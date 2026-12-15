@@ -8,7 +8,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import type { Env } from '../config/env.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
-import { ConsoleMailer, MAILER, SmtpMailer } from './mailer.js';
+import { createMailer, MAILER } from './mailer.js';
 import { PasswordResetService } from './password-reset.service.js';
 import { PasswordService } from './password.service.js';
 import { TokenService } from './token.service.js';
@@ -41,12 +41,12 @@ import { TokenService } from './token.service.js';
     {
       provide: MAILER,
       inject: [ConfigService],
-      useFactory: (config: ConfigService<Env, true>) => {
-        const url = config.get('SMTP_URL', { infer: true });
-        return url
-          ? new SmtpMailer(url, config.get('MAIL_FROM', { infer: true }))
-          : new ConsoleMailer();
-      },
+      useFactory: (config: ConfigService<Env, true>) =>
+        createMailer({
+          NODE_ENV: config.get('NODE_ENV', { infer: true }),
+          SMTP_URL: config.get('SMTP_URL', { infer: true }),
+          MAIL_FROM: config.get('MAIL_FROM', { infer: true }),
+        }),
     },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     // Must stay AFTER JwtAuthGuard: it reads req.user.permissions that guard attaches.

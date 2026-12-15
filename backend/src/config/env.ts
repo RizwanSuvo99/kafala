@@ -43,6 +43,15 @@ export class Env {
   @Max(65535)
   PORT: number = 4000;
 
+  /**
+   * Interface the API listens on. Defaults to 127.0.0.1 when NODE_ENV=production (only the local reverse proxy can
+   * reach it, so X-Forwarded-For cannot be spoofed by calling the port directly); otherwise every interface.
+   */
+  @Transform(({ value }) => (value === '' ? undefined : value))
+  @IsOptional()
+  @IsString()
+  HOST?: string;
+
   /** Requests per minute per client and route. POST /auth/refresh allows 3 x this (its own throttler). */
   @Transform(({ value }) => (value === undefined || value === '' ? 100 : Number(value)))
   @IsInt()
@@ -96,10 +105,38 @@ export function validateEnv(config: Record<string, unknown>): Env {
     const lines = errors.map((e) => `${e.property}: ${Object.values(e.constraints ?? {}).join('; ')}`);
     throw new Error(`Invalid environment configuration:\n  ${lines.join('\n  ')}`);
   }
+  if (env.NODE_ENV === 'production') {
+    const problems = productionProblems(env);
+    if (problems.length > 0) {
+      throw new Error(`Invalid environment configuration for NODE_ENV=production:\n  ${problems.join('\n  ')}`);
+    }
+    env.HOST ??= '127.0.0.1';
+  }
   try {
     new Intl.DateTimeFormat('en-CA', { timeZone: env.APP_TIMEZONE });
   } catch {
     throw new Error(`Invalid environment configuration:\n  APP_TIMEZONE: unknown time zone "${env.APP_TIMEZONE}"`);
   }
   return env;
+}
+
+/** Minimum JWT_ACCESS_SECRET length in production: 64 characters, what `openssl rand -hex 32` prints. */
+export const PROD_SECRET_MIN_LENGTH = 64;
+
+/** Settings that are fine for development but unsafe in production (a copied .env.example, plain-HTTP cookies). */
+function productionProblems(env: Env): string[] {
+  const out: string[] = [];
+  const secret = env.JWT_ACCESS_SECRET;
+  if (/change_?me/i.test(secret)) {
+    out.push('JWT_ACCESS_SECRET: still the example value (contains CHANGE_ME); generate one with: openssl rand -hex 32');
+  } else if (secret.length < PROD_SECRET_MIN_LENGTH) {
+    out.push(`JWT_ACCESS_SECRET: must be at least ${PROD_SECRET_MIN_LENGTH} characters in production (64 hex characters); generate one with: openssl rand -hex 32`);
+  }
+  if (env.REFRESH_COOKIE_SECURE !== true) {
+    out.push('REFRESH_COOKIE_SECURE: must be true in production (the refresh cookie must only travel over HTTPS)');
+  }
+  if (!/^https:\/\//i.test(env.APP_URL)) {
+    out.push(`APP_URL: must start with https:// in production (reset links point there); got "${env.APP_URL}"`);
+  }
+  return out;
 }

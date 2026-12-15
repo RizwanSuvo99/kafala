@@ -70,6 +70,57 @@ describe('validateEnv', () => {
     expect(validateEnv(good).LOGIN_THROTTLE_LIMIT).toBe(5);
   });
 
+  describe('NODE_ENV=production', () => {
+    const prod = {
+      ...good,
+      NODE_ENV: 'production',
+      JWT_ACCESS_SECRET: 'ab'.repeat(32), // 64 hex characters, like `openssl rand -hex 32`
+      REFRESH_COOKIE_SECURE: 'true',
+      APP_URL: 'https://kafala.example.com',
+    };
+
+    it('accepts a production config and defaults HOST to 127.0.0.1', () => {
+      const env = validateEnv(prod);
+      expect(env.HOST).toBe('127.0.0.1');
+      expect(validateEnv({ ...prod, HOST: '0.0.0.0' }).HOST).toBe('0.0.0.0');
+    });
+
+    it('rejects the example JWT secret (CHANGE_ME, any case)', () => {
+      expect(() => validateEnv({ ...prod, JWT_ACCESS_SECRET: 'CHANGE_ME_generate_with_openssl_rand_hex_32' })).toThrow(
+        /NODE_ENV=production[\s\S]*JWT_ACCESS_SECRET: still the example value/,
+      );
+      expect(() => validateEnv({ ...prod, JWT_ACCESS_SECRET: `change_me${'a'.repeat(64)}` })).toThrow(/CHANGE_ME/);
+    });
+
+    it('rejects a JWT secret shorter than 64 characters', () => {
+      expect(() => validateEnv({ ...prod, JWT_ACCESS_SECRET: 'a'.repeat(63) })).toThrow(/JWT_ACCESS_SECRET: must be at least 64 characters/);
+      expect(validateEnv({ ...prod, JWT_ACCESS_SECRET: 'a'.repeat(64) }).JWT_ACCESS_SECRET).toHaveLength(64);
+    });
+
+    it('requires REFRESH_COOKIE_SECURE=true', () => {
+      expect(() => validateEnv({ ...prod, REFRESH_COOKIE_SECURE: 'false' })).toThrow(/REFRESH_COOKIE_SECURE: must be true in production/);
+    });
+
+    it('requires an https:// APP_URL (the default http://localhost:3000 is refused too)', () => {
+      expect(() => validateEnv({ ...prod, APP_URL: 'http://kafala.example.com' })).toThrow(/APP_URL: must start with https:\/\//);
+      expect(() => validateEnv({ ...prod, APP_URL: undefined })).toThrow(/APP_URL/);
+    });
+
+    it('lists every problem at once', () => {
+      const run = () => validateEnv({ ...good, NODE_ENV: 'production' });
+      expect(run).toThrow(/JWT_ACCESS_SECRET[\s\S]*REFRESH_COOKIE_SECURE[\s\S]*APP_URL/);
+    });
+  });
+
+  it('outside production: the dev/test settings stay valid and HOST stays unset (every interface)', () => {
+    for (const NODE_ENV of [undefined, 'development', 'test']) {
+      const env = validateEnv({ ...good, NODE_ENV, JWT_ACCESS_SECRET: 'CHANGE_ME_generate_with_openssl_rand_hex_32', APP_URL: 'http://localhost:3000' });
+      expect(env.HOST).toBeUndefined();
+      expect(env.REFRESH_COOKIE_SECURE).toBe(false);
+    }
+    expect(validateEnv({ ...good, HOST: '127.0.0.1' }).HOST).toBe('127.0.0.1');
+  });
+
   it('fails on missing DATABASE_URL and bad timezone', () => {
     expect(() => validateEnv({ ...good, DATABASE_URL: undefined })).toThrow(/DATABASE_URL/);
     expect(() => validateEnv({ ...good, APP_TIMEZONE: 'Nope/Zone' })).toThrow(/APP_TIMEZONE/);

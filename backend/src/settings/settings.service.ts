@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { Env } from '../config/env.js';
 import { PrismaService } from '../database/prisma.service.js';
+import { resetEmailEnabled } from '../auth/mailer.js';
 
 export interface Settings {
   installmentAmount: number;
@@ -27,6 +28,22 @@ export class SettingsService {
       iqamaAlertDays: s.iqamaAlertDays,
       sampleResetEnabled: this.sampleResetEnabled(),
     };
+  }
+
+  /**
+   * GET /settings: the settings plus resetEmailEnabled, false when production runs without SMTP (no reset email is
+   * sent; ask an admin).
+   */
+  async forClient(): Promise<Settings & { resetEmailEnabled: boolean }> {
+    const settings = await this.get();
+    return { ...settings, resetEmailEnabled: this.resetEmailEnabled() };
+  }
+
+  resetEmailEnabled(): boolean {
+    return resetEmailEnabled({
+      NODE_ENV: this.config.get('NODE_ENV', { infer: true }),
+      SMTP_URL: this.config.get('SMTP_URL', { infer: true }),
+    });
   }
 
   sampleResetEnabled(): boolean {

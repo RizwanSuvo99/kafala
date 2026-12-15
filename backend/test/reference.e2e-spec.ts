@@ -36,7 +36,12 @@ describe('Company, settings, nationalities (e2e)', () => {
     const c = await api().get('/api/v1/company').set(auth(token)).expect(200);
     expect(Object.keys(c.body.data).sort()).toEqual(['name', 'type', 'unifiedNumber']);
     const s = await api().get('/api/v1/settings').set(auth(token)).expect(200);
-    expect(s.body.data).toEqual({ installmentAmount: 6000, iqamaAlertDays: expect.any(Number), sampleResetEnabled: expect.any(Boolean) });
+    expect(s.body.data).toEqual({
+      installmentAmount: 6000,
+      iqamaAlertDays: expect.any(Number),
+      sampleResetEnabled: expect.any(Boolean),
+      resetEmailEnabled: true, // not production: the development mailer writes the link to the log
+    });
     const n = await api().get('/api/v1/nationalities').set(auth(token)).expect(200);
     expect(n.body.data).toHaveLength(3);
     expect(Object.keys(n.body.data[0]).sort()).toEqual(['adjective', 'code', 'label', 'slug']);
@@ -91,5 +96,10 @@ describe('Company, settings, nationalities (e2e)', () => {
     const { token } = await loginAs(app, 'viewer');
     const r = await api().get('/api/v1/settings').set(auth(token)).expect(200);
     expect(r.body.data.sampleResetEnabled).toBe(true);
+  });
+
+  it('GET /auth/forgot-password is public and says whether reset emails are sent (true outside production)', async () => {
+    const r = await api().get('/api/v1/auth/forgot-password').expect(200);
+    expect(r.body.data).toEqual({ resetEmailEnabled: true });
   });
 });

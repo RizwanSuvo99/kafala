@@ -81,6 +81,8 @@ describe('Arabic dictionary (lib/ar.js)', () => {
     'Password reset requested.',
     'Password reset with an emailed link.',
     'A rotated refresh token was reused; all sessions of that sign-in were revoked.',
+    // server log lines (startup warning), not UI copy
+    'SMTP_URL is not set: password reset emails are disabled. Admins can create reset links under Users.',
     // sample data content (a worker's expense note), not UI copy
     'Sample figure. Replace with the actual invoice.',
   ]);

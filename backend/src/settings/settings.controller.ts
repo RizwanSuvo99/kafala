@@ -11,6 +11,6 @@ export class SettingsController {
 
   @Get()
   async get() {
-    return ok(await this.settings.get());
+    return ok(await this.settings.forClient());
   }
 }

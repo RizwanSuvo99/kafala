@@ -1,5 +1,5 @@
 'use client';
-import { Suspense, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useStore } from '@/components/StoreProvider';
 import { Card, Field, LoadingState, PageHeader, inputClass } from '@/components/ui';
@@ -8,6 +8,7 @@ import { WorkerPicker } from '@/components/forms';
 import { METHODS } from '@/data/options';
 import { useApi } from '@/lib/useApi';
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 // useSearchParams needs a Suspense boundary in the App Router (Next 16).
@@ -24,7 +25,7 @@ function PaymentsView() {
   latest.current = sp;
 
   // Filters live in the URL; only whitelisted values are used. Dates stay 'YYYY-MM-DD' strings.
-  const workerId = sp.get('workerId') ?? '';
+  const workerId = UUID.test(sp.get('workerId') ?? '') ? sp.get('workerId') : '';
   const from = DATE.test(sp.get('from') ?? '') ? sp.get('from') : '';
   const to = DATE.test(sp.get('to') ?? '') ? sp.get('to') : '';
   const method = METHODS.includes(sp.get('method')) ? sp.get('method') : '';
@@ -40,8 +41,11 @@ function PaymentsView() {
     router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
   };
 
-  const worker = useApi(workerId ? `/workers/${workerId}` : null);
+  const worker = useApi(workerId ? `/workers/${encodeURIComponent(workerId)}` : null);
   const workerLabel = worker.data && worker.data.id === workerId ? `${worker.data.code} · ${worker.data.name}` : undefined;
+  // A worker that no longer exists is dropped from the filter.
+  const gone = worker.error?.status === 404;
+  useEffect(() => { if (gone) setParams({ workerId: '' }); }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
   const [total, setTotal] = useState(null);
   const rangeError = from && to && from > to ? 'The end date must be on or after the start date.' : '';
   const query = { workerId, from, to, method };
@@ -55,8 +59,8 @@ function PaymentsView() {
       <Field label="Method"><select value={method} onChange={(e) => setParams({ method: e.target.value })} className={inputClass}>
         <option value="">{t('All methods')}</option>{METHODS.map((m) => <option key={m} value={m}>{t(m)}</option>)}</select></Field>
     </div>
-    <p className="text-sm">{t('Total recorded')}: <b className="tabular-nums">{total == null ? '…' : money(total)}</b></p>
-    <Card><PaymentTable query={query} showWorker paused={!!rangeError} includeVoided={voided} onIncludeVoidedChange={(v) => setParams({ voided: v })}
-      onMeta={(m) => setTotal(m.totalAmount ?? 0)} /></Card>
+    <p className="text-sm">{t('Total recorded')}: <b className="tabular-nums">{total == null || rangeError ? '…' : money(total)}</b></p>
+    {!rangeError && <Card><PaymentTable query={query} showWorker includeVoided={voided} onIncludeVoidedChange={(v) => setParams({ voided: v })}
+      onMeta={(m) => setTotal(m.totalAmount ?? 0)} /></Card>}
   </>;
 }

@@ -41,6 +41,7 @@ vi.mock('@/lib/api', async (orig) => {
   return { ...real, api: calls.api, default: calls.api };
 });
 
+const { ApiError } = await import('@/lib/api');
 const { default: Payments } = await import('@/app/payments/page');
 
 const W1 = { id: '7d1c1f9e-0000-4000-8000-000000000001', code: 'W01', name: 'Rahim Uddin' };
@@ -121,5 +122,30 @@ describe('payment history page', () => {
     render(<Payments />);
     await screen.findByText('SAR 18000');
     expect(paymentCalls()[0][1].method).toBeFalsy();
+  });
+
+  it('ignores a non-UUID workerId (no path traversal)', async () => {
+    url.search = 'workerId=../admin/backup';
+    render(<Payments />);
+    await screen.findByText('SAR 18000');
+    expect(calls.api.get.mock.calls.every(([p]) => p === '/payments')).toBe(true);
+    expect(paymentCalls()[0][1].workerId).toBeFalsy();
+  });
+
+  it('hides rows and total while the range is invalid', async () => {
+    url.search = 'from=2026-06-10&to=2026-06-01';
+    render(<Payments />);
+    expect(await screen.findByText('The end date must be on or after the start date.')).toBeTruthy();
+    expect(paymentCalls()).toHaveLength(0);
+    expect(screen.queryByText('SAR 18000')).toBeNull();
+  });
+
+  it('drops a workerId whose worker is gone (404)', async () => {
+    const id = '7d1c1f9e-0000-4000-8000-0000000000ff';
+    url.search = `workerId=${id}`;
+    const base = calls.api.get.getMockImplementation();
+    calls.api.get.mockImplementation((path, params) => (path === `/workers/${id}` ? Promise.reject(new ApiError({ status: 404, code: 'NOT_FOUND', message: 'Not found' })) : base(path, params)));
+    render(<Payments />);
+    await waitFor(() => expect(url.search).not.toContain('workerId'));
   });
 });

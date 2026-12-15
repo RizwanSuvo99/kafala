@@ -70,7 +70,7 @@ test('archive, then restore as Admin', async ({ page }) => {
   await expect(page.getByLabel('Show archived')).toBeChecked();
   await expect(card(page, 'W02')).toBeVisible();
   await page.getByRole('button', { name: 'Restore' }).click();
-  await expect(page.getByRole('status')).toContainText('Worker restored.');
+  await expect(page.getByRole('status').filter({ hasText: 'Worker restored.' })).toBeVisible(); // not Next's dev 'Rendering...' indicator
   await expect(card(page, 'W02')).toHaveCount(0);
 
   await page.getByLabel('Show archived').click();

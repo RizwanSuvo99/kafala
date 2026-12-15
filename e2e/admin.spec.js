@@ -23,7 +23,7 @@ async function sampleReset(page) {
   await page.getByRole('button', { name: 'Reset to sample data' }).click();
   await expect(dialog(page)).toContainText('Reset all data?');
   await dialog(page).getByRole('button', { name: 'Reset', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Sample data loaded: 20 workers, 41 payments, 5 expenses.');
+  await expect(page.getByRole('status').filter({ hasText: 'Sample data loaded: 20 workers, 41 payments, 5 expenses.' })).toBeVisible(); // not Next's dev 'Rendering...' indicator
 }
 
 test('download a backup', async ({ page }) => {
@@ -75,7 +75,7 @@ test('import a backup into an empty database', async ({ page }) => {
   await file.setInputFiles(backup.path);
   await expect(dialog(page)).toContainText('Import this backup?');
   await dialog(page).getByRole('button', { name: 'Import', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Backup imported: 20 workers, 41 payments, 5 expenses.');
+  await expect(page.getByRole('status').filter({ hasText: 'Backup imported: 20 workers, 41 payments, 5 expenses.' })).toBeVisible(); // not Next's dev 'Rendering...' indicator
   expect(await counts()).toEqual({ workers: 20, payments: 41, expenses: 5 });
 
   await page.goto('/worker/W03');

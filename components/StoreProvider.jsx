@@ -29,10 +29,9 @@ export default function StoreProvider({ children }) {
   const reloadReference = useCallback(() => { loadedFor.current = null; setRefTick((n) => n + 1); }, []);
   const [hasSampleData, setHasSampleData] = useState(false);
   /** Re-reads GET /settings after a change that can add or remove sample workers (archive, restore, worker save). */
+  // Only the flag changes: replacing `settings` would re-render every page that depends on it.
   const refreshSampleData = useCallback(() => api.get('/settings').then(({ data }) => {
-    if (!data) return;
-    setHasSampleData(!!data.hasSampleData);
-    setRef((prev) => ({ ...prev, settings: data }));
+    if (data) setHasSampleData(!!data.hasSampleData);
   }, () => {}), []);
   const loadedFor = useRef(null);
   const loadGen = useRef(0); // only the latest reference load may apply its answer

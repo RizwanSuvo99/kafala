@@ -50,7 +50,7 @@ test('HR adds an expense; Finance edits it to Paid and then deletes it', async (
   await row.getByRole('button', { name: 'Delete' }).click();
   await expect(dialog(fin)).toContainText('Medical insurance · SAR 750');
   await dialog(fin).getByRole('button', { name: 'Delete' }).click();
-  await expect(fin.getByRole('status')).toContainText('Deleted');
+  await expect(fin.getByRole('status').filter({ hasText: 'Deleted' })).toBeVisible(); // not Next's dev 'Rendering...' indicator
   await expect(fin.locator('tr', { hasText: NOTE })).toHaveCount(0);
   const [stored] = await storedExpense();
   expect(stored.deleted_at).not.toBeNull(); // soft delete

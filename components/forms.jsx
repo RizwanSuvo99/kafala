@@ -214,17 +214,32 @@ export function AmountForm({ worker, onClose, onSaved }) {
 
 const PAYMENT_FIELDS = ['amount', 'date', 'method', 'reference', 'note'];
 
+const ALREADY_USED = 'This request was already used with different details.';
+
 /**
  * Record (POST /payments) or edit (PATCH /payments/:id, changed fields only) a payment.
  * Create sends an Idempotency-Key made once per dialog open, so a double click or a retry after a network error
  * stores exactly one payment; reopening the dialog makes a new key. Dates are plain 'YYYY-MM-DD' strings and may not
- * be after today in Asia/Riyadh (the server's rule).
+ * be after today in Asia/Riyadh (the server's rule). Create waits for the settings (the installment) before it
+ * offers the next due amount.
  */
-export function PaymentForm({ mode = 'create', worker, payment, onClose, onSaved }) {
-  const { t, money, notify, settings } = useStore();
-  const edit = mode === 'edit';
-  const installment = settings?.installmentAmount ?? MONTHLY;
+export function PaymentForm(props) {
+  const { t, settings } = useStore();
+  const edit = props.mode === 'edit';
+  // Made here, outside the inner form, so it lives exactly as long as the dialog.
   const [key] = useState(() => (edit ? null : newKey()));
+  if (!edit && !settings) {
+    const name = props.worker?.name ?? '';
+    return <Modal title={`${t('Record payment')}: ${name}`} onClose={props.onClose}>
+      <p className="py-6 text-center text-stone-500" role="status">{t('Loading records')}…</p>
+      <div className="flex justify-end gap-2"><Button onClick={props.onClose}>{t('Cancel')}</Button><Button variant="primary" disabled>{t('Save')}</Button></div>
+    </Modal>;
+  }
+  return <PaymentFields {...props} edit={edit} idempotencyKey={key} installment={settings?.installmentAmount ?? MONTHLY} />;
+}
+
+function PaymentFields({ edit, idempotencyKey, installment, worker, payment, onClose, onSaved }) {
+  const { t, money, notify } = useStore();
   const today = todayRiyadh();
   const p = worker?.plan;
   const [initial] = useState(() => {
@@ -233,31 +248,39 @@ export function PaymentForm({ mode = 'create', worker, payment, onClose, onSaved
     return { amount: String(s ? Math.round((s.amount - s.covered) * 100) / 100 : 0), date: today, method: METHODS[0], reference: '', note: '' };
   });
   const f = useForm(initial);
+  // After a create that may have reached the server (no response), the details are frozen: a retry with the same
+  // key must carry identical details, or the server refuses it although the first attempt may have been stored.
+  const [unconfirmed, setUnconfirmed] = useState(false);
   // On edit the payment's own amount goes back into the balance; without a plan (e.g. a list row) the server decides.
   const remaining = p ? p.remaining + (edit ? Number(payment.amount) : 0) : Infinity;
+  const done = (data, message) => { notify(t(message)); onSaved?.(data); onClose(); };
   const save = async (v) => {
-    let data;
     if (edit) {
       const body = changedOnly(PAYMENT_FIELDS, v, initial, moneyWire);
-      data = Object.keys(body).length ? (await api.patch(`/payments/${payment.id}`, body)).data : payment;
-    } else {
-      const body = { workerId: worker.id, ...Object.fromEntries(PAYMENT_FIELDS.map((k) => [k, moneyWire(k, v[k])])) };
-      data = (await api.post('/payments', body, { idempotencyKey: key })).data;
+      return done(Object.keys(body).length ? (await api.patch(`/payments/${payment.id}`, body)).data : payment, 'Saved');
     }
-    notify(t('Saved'));
-    onSaved?.(data);
-    onClose();
+    const body = { workerId: worker.id, ...Object.fromEntries(PAYMENT_FIELDS.map((k) => [k, moneyWire(k, v[k])])) };
+    try {
+      return done((await api.post('/payments', body, { idempotencyKey })).data, 'Saved');
+    } catch (err) {
+      if (err?.status === 0) setUnconfirmed(true);
+      // The key was already used: the earlier attempt was stored, so this one is finished too.
+      else if (err?.status === 409 && err.message === ALREADY_USED) return done(null, 'This payment was already recorded.');
+      throw err;
+    }
   };
+  const lock = unconfirmed ? { readOnly: true } : {};
   const name = worker?.name ?? payment?.worker?.name ?? '';
   return (
     <Modal title={`${t(edit ? 'Edit payment' : 'Record payment')}: ${name}`} onClose={onClose}>
       <form noValidate onSubmit={f.submit((v) => validatePayment(v, remaining), save)} className="grid gap-3">
         {p && !edit && <p className="text-sm text-stone-600">{t('Remaining balance')}: <b className="tabular-nums">{money(p.remaining)}</b> · {t('Company-paid')}</p>}
-        <Field label="Amount" error={f.error('amount')}><input type="number" min="0" step="0.01" {...f.bind('amount')} /></Field>
-        <Field label="Payment date" error={f.error('date')}><input type="date" max={today} {...f.bind('date')} /></Field>
-        <Field label="Method" error={f.error('method')}><select {...f.bind('method')}>{METHODS.map((m) => <option key={m} value={m}>{t(m)}</option>)}</select></Field>
-        <Field label="Reference" error={f.error('reference')}><input {...f.bind('reference')} /></Field>
-        <Field label="Note" error={f.error('note')}><input {...f.bind('note')} /></Field>
+        {unconfirmed && <p role="status" className="rounded-md border border-gold-500 bg-amber-50/60 p-2 text-sm">{t('We could not confirm the previous attempt. Save again to finish it.')}</p>}
+        <Field label="Amount" error={f.error('amount')}><input type="number" min="0" step="0.01" {...f.bind('amount')} {...lock} /></Field>
+        <Field label="Payment date" error={f.error('date')}><input type="date" max={today} {...f.bind('date')} {...lock} /></Field>
+        <Field label="Method" error={f.error('method')}><select {...f.bind('method')} disabled={unconfirmed}>{METHODS.map((m) => <option key={m} value={m}>{t(m)}</option>)}</select></Field>
+        <Field label="Reference" error={f.error('reference')}><input {...f.bind('reference')} {...lock} /></Field>
+        <Field label="Note" error={f.error('note')}><input {...f.bind('note')} {...lock} /></Field>
         <Footer onClose={onClose} pending={f.pending} />
       </form>
     </Modal>
@@ -274,7 +297,9 @@ function WorkerPicker({ id, value, onChange, invalid }) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  const pickedText = useRef(null);
   useEffect(() => {
+    if (text === pickedText.current) return undefined; // a picked label is not a search
     const timer = setTimeout(() => setQ(text.trim()), 300);
     return () => clearTimeout(timer);
   }, [text]);
@@ -282,7 +307,7 @@ function WorkerPicker({ id, value, onChange, invalid }) {
   const list = open ? data ?? [] : [];
   const listId = `${id}-list`;
   const label = (w) => `${w.code} · ${w.name}`;
-  const pick = (w) => { onChange(w.id); setText(label(w)); setOpen(false); setActive(-1); };
+  const pick = (w) => { onChange(w.id); pickedText.current = label(w); setText(label(w)); setOpen(false); setActive(-1); };
   const onKeyDown = (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -305,7 +330,7 @@ function WorkerPicker({ id, value, onChange, invalid }) {
       onChange={(e) => { setText(e.target.value); setOpen(true); setActive(-1); if (value) onChange(''); }}
       onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKeyDown} />
     {open && <ul id={listId} role="listbox" aria-label={t('Worker')} className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-md border border-stone-200 bg-white py-1 text-sm shadow-lg">
-      {list.map((w, i) => <li key={w.id} id={`${listId}-${w.id}`} role="option" aria-selected={w.id === value || i === active}
+      {list.map((w, i) => <li key={w.id} id={`${listId}-${w.id}`} role="option" aria-selected={i === active}
         className={`cursor-pointer px-3 py-1.5 font-normal ${i === active ? 'bg-brand-50' : ''}`}
         onMouseDown={(e) => e.preventDefault()} onClick={() => pick(w)}><span className="tabular-nums text-stone-500">{w.code}</span> · <bdi>{w.name}</bdi></li>)}
       {!list.length && <li className="px-3 py-1.5 font-normal text-stone-500">{loading ? `${t('Loading records')}…` : t('No worker matches this search.')}</li>}

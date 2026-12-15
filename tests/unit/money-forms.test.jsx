@@ -19,7 +19,7 @@ vi.mock('next/navigation', async () => {
   };
 });
 
-const store = vi.hoisted(() => ({ perms: [], notify: null }));
+const store = vi.hoisted(() => ({ perms: [], notify: null, settings: null }));
 vi.mock('@/components/StoreProvider', () => {
   const t = (s, vars = {}) => Object.entries(vars).reduce((o, [k, v]) => o.replace(`{${k}}`, v), s);
   return {
@@ -27,7 +27,7 @@ vi.mock('@/components/StoreProvider', () => {
     useStore: () => ({
       t, lang: 'en', notify: store.notify, money: (v) => `SAR ${v}`,
       can: (p) => store.perms.includes(p),
-      company: { name: 'ACME' }, settings: { installmentAmount: 6000, iqamaAlertDays: 90 }, nationalities: [],
+      company: { name: 'ACME' }, settings: store.settings, nationalities: [],
     }),
     default: ({ children }) => children,
   };
@@ -73,6 +73,7 @@ beforeAll(() => {
 beforeEach(() => {
   store.perms = FINANCE;
   store.notify = vi.fn();
+  store.settings = { installmentAmount: 6000, iqamaAlertDays: 90 };
   url.search = '';
   for (const fn of Object.values(calls.api)) fn.mockReset?.();
 });
@@ -144,6 +145,51 @@ describe('PaymentForm (create)', () => {
   });
 });
 
+describe('PaymentForm (create) after an unconfirmed attempt', () => {
+  const NET = () => new ApiError({ status: 0, code: 'NETWORK', message: 'Could not reach the server. Check your connection and try again.' });
+
+  it('a network failure locks the details and the retry resends them unchanged with the same key', async () => {
+    calls.api.post.mockRejectedValueOnce(NET()).mockResolvedValueOnce({ data: PAYMENT });
+    const onSaved = vi.fn();
+    render(<PaymentForm mode="create" worker={WORKER} onClose={() => {}} onSaved={onSaved} />);
+    fireEvent.change(screen.getByLabelText(/Amount/), { target: { value: '1500' } });
+    fireEvent.change(screen.getByLabelText(/Note/), { target: { value: 'first' } });
+    save();
+    expect(await screen.findByText('We could not confirm the previous attempt. Save again to finish it.')).toBeTruthy();
+    for (const label of [/Amount/, /Payment date/, /Reference/, /Note/]) expect(screen.getByLabelText(label).readOnly).toBe(true);
+    expect(screen.getByLabelText(/Method/).disabled).toBe(true);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' }).disabled).toBe(false));
+    save();
+    await waitFor(() => expect(calls.api.post).toHaveBeenCalledTimes(2));
+    const [a, b] = calls.api.post.mock.calls;
+    expect(b[1]).toEqual(a[1]);
+    expect(b[2].idempotencyKey).toBe(a[2].idempotencyKey);
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(PAYMENT));
+  });
+
+  it('a 409 "already used" answer reports the payment as recorded and finishes', async () => {
+    calls.api.post.mockRejectedValue(new ApiError({ status: 409, code: 'CONFLICT', message: 'This request was already used with different details.' }));
+    const onSaved = vi.fn();
+    const onClose = vi.fn();
+    render(<PaymentForm mode="create" worker={WORKER} onClose={onClose} onSaved={onSaved} />);
+    save();
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(store.notify).toHaveBeenCalledWith('This payment was already recorded.');
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('waits for the settings before offering the next due amount', () => {
+    store.settings = null;
+    const view = render(<PaymentForm mode="create" worker={WORKER} onClose={() => {}} />);
+    expect(screen.queryByLabelText(/Amount/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save' }).disabled).toBe(true);
+    store.settings = { installmentAmount: 5000 };
+    view.rerender(<PaymentForm mode="create" worker={WORKER} onClose={() => {}} />);
+    // SAR 3,000 paid against SAR 5,000 installments: SAR 2,000 is still due on the first one.
+    expect(screen.getByLabelText(/Amount/).value).toBe('2000');
+  });
+});
+
 describe('PaymentForm (edit)', () => {
   it('prefills, PATCHes only the changed fields and sends no Idempotency-Key', async () => {
     calls.api.patch.mockResolvedValue({ data: { ...PAYMENT, amount: 1600 } });
@@ -199,6 +245,22 @@ describe('ExpenseForm', () => {
     fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: '650' } });
     save();
     await waitFor(() => expect(calls.api.post).toHaveBeenCalledWith('/expenses', expect.objectContaining({ workerId: WORKER.id, amount: 650, status: 'Paid' })));
+  });
+
+  it('a picked worker is not searched for again on refocus, and only the active option is selected', async () => {
+    calls.api.get.mockResolvedValue({ data: [WORKER, { ...WORKER, id: 'w2', code: 'W02', name: 'Karim' }], meta: { page: 1, pageSize: 10, total: 2 } });
+    render(<ExpenseForm mode="create" onClose={() => {}} />);
+    const box = screen.getByRole('combobox', { name: /Worker/ });
+    fireEvent.change(box, { target: { value: 'W0' } });
+    await screen.findByRole('option', { name: /Karim/ });
+    fireEvent.keyDown(box, { key: 'ArrowDown' });
+    expect(within(screen.getByRole('listbox')).getAllByRole('option').map((o) => o.getAttribute('aria-selected'))).toEqual(['true', 'false']);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    fireEvent.blur(box);
+    fireEvent.focus(box);
+    await new Promise((r) => setTimeout(r, 450));
+    expect(calls.api.get.mock.calls.every((c) => !String(c[1]?.q ?? '').includes('·'))).toBe(true);
+    expect(within(screen.getByRole('listbox')).getAllByRole('option').map((o) => o.getAttribute('aria-selected'))).toEqual(['false', 'false']);
   });
 
   it('create without a chosen worker shows "Choose a worker." and makes no call', async () => {

@@ -202,6 +202,30 @@ describe('api client', () => {
     expect(refreshCalls(fetchMock)).toHaveLength(2);
   });
 
+  it('after clearSession, refreshSession does not reuse an in-flight refresh from the old session', async () => {
+    const { refreshSession, clearSession, getAccessToken } = await loadApi();
+    const releases = [];
+    const fetchMock = vi.fn().mockImplementation(() => new Promise((r) => releases.push(r)));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const old = refreshSession();
+    await vi.waitFor(() => expect(releases).toHaveLength(1));
+    clearSession();
+    const fresh = refreshSession();
+    expect(fresh).not.toBe(old);
+
+    releases[0](refreshed('late'));
+    expect(await old).toBeNull();
+    // The old refresh settling must not drop the new one from the single-flight slot.
+    expect(refreshSession()).toBe(fresh);
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    releases[1](refreshed('new'));
+
+    expect((await fresh).accessToken).toBe('new');
+    expect(getAccessToken()).toBe('new');
+    expect(refreshCalls(fetchMock)).toHaveLength(2);
+  });
+
   it('a shared result from before this call started waiting is not reused', async () => {
     const tab1 = await loadApi();
     const tab2 = await loadApi();

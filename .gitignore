@@ -1,2 +1,11 @@
 node_modules
 .next
+
+# secrets / local artefacts
+.env
+.env.local
+backend/.env
+backend/backups/
+test-results/
+playwright-report/
+.playwright-mcp/

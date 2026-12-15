@@ -1,4 +1,4 @@
-// The only company details supplied by the owner. Do not add registration data that has not been provided.
+/** The only company details supplied by the owner (port of data/company.js). Do not add unprovided registration data. */
 export const COMPANY = {
   name: 'ABDULBASIT MOHAMMED AL QASSEM Factory For Industry',
   type: 'Limited Liability Company',

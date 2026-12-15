@@ -1,0 +1,153 @@
+{
+  "version": 2,
+  "exportedAt": "2026-12-15T06:00:00.000Z",
+  "company": {
+    "name": "Sample Import Company (fictitious)",
+    "type": "Limited Liability Company",
+    "unifiedNumber": "7000000001"
+  },
+  "settings": {
+    "installmentAmount": 6000,
+    "iqamaAlertDays": 90
+  },
+  "workers": [
+    {
+      "code": "W01",
+      "name": "Rafiqul Sample",
+      "nationality": "BD",
+      "age": 29,
+      "gender": "Male",
+      "passport": "XBD010000",
+      "iqama": "2000000001",
+      "iqamaExpiry": "2027-08-14",
+      "mobile": "+966500000001",
+      "location": "Riyadh",
+      "homeAddress": "Sample address, Cumilla",
+      "employer": "ABDULBASIT MOHAMMED AL QASSEM Factory For Industry",
+      "previousEmployer": "Sample Employer A (fictitious)",
+      "homeEmployer": "Sample Home Employer (Dhaka)",
+      "jobTitle": "Machine operator",
+      "employmentStatus": "Active",
+      "kafalaStatus": "Completed",
+      "transferDate": "2026-02-15",
+      "contractStart": "2026-02-01",
+      "contractExpiry": "2028-01-31",
+      "amount": 30000,
+      "record": "sample",
+      "verifiedAt": null,
+      "archivedAt": null,
+      "photo": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+    },
+    {
+      "code": "W02",
+      "name": "Shahin Testuddin",
+      "nationality": "BD",
+      "age": 34,
+      "gender": "Male",
+      "passport": "XBD020000",
+      "iqama": "2000000002",
+      "iqamaExpiry": "2027-03-02",
+      "mobile": "+966500000002",
+      "location": "Dammam",
+      "homeAddress": "Sample address, Sylhet",
+      "employer": "ABDULBASIT MOHAMMED AL QASSEM Factory For Industry",
+      "previousEmployer": "Sample Employer B (fictitious)",
+      "homeEmployer": "Sample Home Employer (Dhaka)",
+      "jobTitle": "Welder",
+      "employmentStatus": "Active",
+      "kafalaStatus": "Completed",
+      "transferDate": "2026-03-15",
+      "contractStart": "2026-02-01",
+      "contractExpiry": "2028-01-31",
+      "amount": 24000,
+      "record": "sample",
+      "verifiedAt": null,
+      "archivedAt": null,
+      "photo": null
+    },
+    {
+      "code": "W03",
+      "name": "Mizan Demo Hossain",
+      "nationality": "BD",
+      "age": 41,
+      "gender": "Male",
+      "passport": "XBD030000",
+      "iqama": "2000000003",
+      "iqamaExpiry": "2027-01-20",
+      "mobile": "+966500000003",
+      "location": "Riyadh",
+      "homeAddress": "Sample address, Dhaka",
+      "employer": "ABDULBASIT MOHAMMED AL QASSEM Factory For Industry",
+      "previousEmployer": "Sample Employer A (fictitious)",
+      "homeEmployer": "Sample Home Employer (Dhaka)",
+      "jobTitle": "Forklift driver",
+      "employmentStatus": "Active",
+      "kafalaStatus": "Active",
+      "transferDate": null,
+      "contractStart": "2026-02-01",
+      "contractExpiry": "2028-01-31",
+      "amount": 45000,
+      "record": "sample",
+      "verifiedAt": null,
+      "archivedAt": "2026-12-01T10:00:00.000Z",
+      "photo": null
+    }
+  ],
+  "payments": [
+    {
+      "code": "P000001",
+      "workerId": "W01",
+      "amount": 6000,
+      "date": "2026-11-05",
+      "method": "Bank transfer",
+      "reference": "SAMPLE-W01-1",
+      "note": "Sample entry",
+      "voidedAt": null,
+      "voidReason": null
+    },
+    {
+      "code": "P000002",
+      "workerId": "W01",
+      "amount": 6000,
+      "date": "2026-12-05",
+      "method": "Bank transfer",
+      "reference": "SAMPLE-W01-2",
+      "note": "Sample entry",
+      "voidedAt": "2026-12-02T08:00:00.000Z",
+      "voidReason": "Duplicate entry"
+    },
+    {
+      "code": "P000003",
+      "workerId": "W02",
+      "amount": 6000,
+      "date": "2026-09-05",
+      "method": "Bank transfer",
+      "reference": "SAMPLE-W02-1",
+      "note": "Sample entry",
+      "voidedAt": null,
+      "voidReason": null
+    }
+  ],
+  "expenses": [
+    {
+      "code": "X000001",
+      "workerId": "W01",
+      "category": "Government fee",
+      "amount": 1000,
+      "date": "2026-11-10",
+      "status": "Paid",
+      "note": "Sample figure. Replace with the actual invoice.",
+      "deletedAt": null
+    },
+    {
+      "code": "X000002",
+      "workerId": "W02",
+      "category": "Medical insurance",
+      "amount": 800,
+      "date": "2026-11-10",
+      "status": "Paid",
+      "note": "Sample figure. Replace with the actual invoice.",
+      "deletedAt": "2026-12-03T08:00:00.000Z"
+    }
+  ]
+}

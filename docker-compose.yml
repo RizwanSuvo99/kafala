@@ -1,0 +1,26 @@
+name: kafala
+
+services:
+  db:
+    image: postgres:16-alpine
+    # Overridable so a second checkout (e.g. a fresh-clone test) never shares the dev container or volume.
+    container_name: ${KAFALA_DB_CONTAINER:-kafala-postgres}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      KAFALA_APP_PASSWORD: ${KAFALA_APP_PASSWORD:?set KAFALA_APP_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${KAFALA_DB_PORT:-5440}:5432"
+    volumes:
+      - kafala_pgdata:/var/lib/postgresql/data
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  kafala_pgdata:
+    name: ${KAFALA_DB_VOLUME:-kafala_pgdata}

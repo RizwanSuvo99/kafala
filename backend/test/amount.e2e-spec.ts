@@ -81,4 +81,19 @@ describe('Update Kafala amount (e2e)', () => {
     const res = await patch('W03', { amount: 20000 }, admin).expect(409);
     expect(res.body.error.message).toBe('Restore this worker before editing.');
   });
+
+  it('a verified worker drops to entered when finance changes the amount; admin keeps it verified', async () => {
+    const adminUser = await prisma.user.findFirstOrThrow({ where: { email: { contains: 'admin' } } });
+    const w = await prisma.worker.findUniqueOrThrow({ where: { code: 'W01' } });
+    const verify = () => prisma.worker.update({ where: { id: w.id }, data: { recordStatus: 'verified', verifiedById: adminUser.id, verifiedAt: new Date() } });
+    await verify();
+    const a = await patch('W01', { amount: 20000 }, admin).expect(200);
+    expect(a.body.data.record).toBe('verified');
+    await verify();
+    const f = await patch('W01', { amount: 21000 }).expect(200);
+    expect(f.body.data.record).toBe('entered');
+    expect(f.body.data.verifiedBy).toBeNull();
+    const rows = await auditRows(w.id);
+    expect(rows.at(-1)?.changes).toEqual({ amount: { from: 20000, to: 21000 }, record: { from: 'verified', to: 'entered' } });
+  });
 });

@@ -262,6 +262,12 @@ export class WorkersService {
     await tx.$queryRaw`SELECT id FROM workers WHERE id = ${id}::uuid FOR UPDATE`;
   }
 
+  /** A verified record edited by someone who cannot verify drops back to 'entered'. */
+  private downgrade(me: AuthUser, record: string): Prisma.WorkerUncheckedUpdateInput | null {
+    if (record !== 'verified' || has(me, 'workers:verify')) return null;
+    return { recordStatus: fromWire.record('entered'), verifiedById: null, verifiedAt: null };
+  }
+
   /** The 'already paid' message when `amount` is below the non-voided paid total, else null. */
   private async belowPaid(tx: Tx, id: string, amount: number): Promise<string | null> {
     const agg = await tx.payment.aggregate({ where: { workerId: id, voidedAt: null }, _sum: { amount: true } });
@@ -280,14 +286,15 @@ export class WorkersService {
       if (amount === from) return this.load(tx, id);
       const low = await this.belowPaid(tx, id, amount);
       if (low) throw this.fieldError('Please correct the highlighted fields.', { amount: low });
-      await tx.worker.update({ where: { id }, data: { amount: new Prisma.Decimal(amount), updatedById: me.id } });
+      const down = this.downgrade(me, toWire.record(current.recordStatus));
+      await tx.worker.update({ where: { id }, data: { amount: new Prisma.Decimal(amount), ...down, updatedById: me.id } });
       await this.audit.record(tx, {
         actorId: me.id,
         action: 'worker.amount',
         entityType: 'worker',
         entityId: id,
         summary: `Updated Kafala amount for ${current.code}: ${from} to ${amount}`,
-        changes: { amount: { from, to: amount } },
+        changes: { amount: { from, to: amount }, ...(down ? { record: { from: 'verified', to: 'entered' } } : {}) },
         ip,
       });
       return this.load(tx, id);
@@ -335,7 +342,7 @@ export class WorkersService {
       let nextRecord = before.record;
       if (record !== undefined && record !== before.record) {
         nextRecord = record as typeof nextRecord;
-      } else if (Object.keys(fieldChanges).length && before.record === 'verified' && !has(me, 'workers:verify')) {
+      } else if (Object.keys(fieldChanges).length && this.downgrade(me, before.record)) {
         nextRecord = 'entered';
       }
       if (nextRecord !== before.record) {

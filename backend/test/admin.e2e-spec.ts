@@ -146,6 +146,61 @@ describe('Admin backup, import and sample reset (e2e)', () => {
     await api().post('/api/v1/expenses').set(auth(admin)).send({ note: 'x'.repeat(300 * 1024) }).expect(413);
   });
 
+  it('rejects huge or non-canonical codes without touching the sequences', async () => {
+    const seqBefore = await prisma.$queryRaw<{ v: string }[]>`SELECT last_value::text AS v FROM worker_code_seq`;
+    const v1 = fixture('v1-sample.json');
+    v1.workers[0].id = 'W9223372036854775807';
+    v1.workers[1].id = 'W002'; // not canonical (W02)
+    v1.workers[3].id = 'W03'; // same number as workers[2]
+    const v2 = { ...fixture('v2-sample.json') };
+    v2.payments[0].code = 'P9223372036854775807';
+    v2.expenses[0].code = 'X1';
+    const r1 = await importJson(v1).expect(422);
+    expect(r1.body.error.problems).toEqual(
+      expect.arrayContaining([
+        { path: 'workers[0].id', message: 'Use a worker code like W01.' },
+        { path: 'workers[1].id', message: 'Use a worker code like W01.' },
+        { path: 'workers[3].id', message: 'This code appears more than once in the file.' },
+      ]),
+    );
+    const r2 = await importJson(v2).expect(422);
+    expect(r2.body.error.problems).toEqual([
+      { path: 'payments[0].code', message: 'Use a payment code like P000001.' },
+      { path: 'expenses[0].code', message: 'Use an expense code like X000001.' },
+    ]);
+    expect(await prisma.$queryRaw<{ v: string }[]>`SELECT last_value::text AS v FROM worker_code_seq`).toEqual(seqBefore);
+    expect(await counts()).toEqual({ workers: 0, payments: 0, expenses: 0 });
+  });
+
+  it('reports objects / arrays in scalar fields as problems (422, not 500)', async () => {
+    const v1 = fixture('v1-sample.json');
+    v1.workers[0].name = ['a', ['b']];
+    v1.workers[1].age = { $gt: 1 };
+    v1.payments[0].amount = [6000];
+    v1.payments[1].voidedAt = null;
+    const res = await importJson(v1).expect(422);
+    expect(res.body.error.problems).toEqual([
+      { path: 'workers[0].name', message: 'Enter a single value.' },
+      { path: 'workers[1].age', message: 'Enter a single value.' },
+      { path: 'payments[0].amount', message: 'Enter a single value.' },
+    ]);
+  });
+
+  it('answers 401 before reading the body when there is no valid token', async () => {
+    // Invalid JSON: if the body were parsed first this would be a 400.
+    const raw = (t?: string) => {
+      const r = api().post('/api/v1/admin/import').set('Content-Type', 'application/json');
+      return t ? r.set(auth(t)) : r;
+    };
+    const noToken = await raw().send('{not json').expect(401);
+    expect(noToken.body.error).toEqual({ status: 401, code: 'UNAUTHORIZED', message: 'Your session has ended. Please sign in again.' });
+    await raw('not-a-jwt').send('{not json').expect(401);
+    const big = JSON.stringify({ version: 1, workers: [], payments: [], expenses: [], pad: 'x'.repeat(5 * 1024 * 1024) });
+    await raw().send(big).expect(401);
+    // With a valid token the body is parsed (and the bad JSON reported).
+    await raw(admin).send('{not json').expect(400);
+  });
+
   it('rejects an unknown version', async () => {
     const res = await importJson({ version: 3, workers: [], payments: [], expenses: [] }).expect(422);
     expect(res.body.error.problems).toEqual([{ path: 'version', message: 'This is not a supported backup file.' }]);

@@ -1,11 +1,14 @@
 import { BadRequestException, VersioningType, ValidationPipe, type INestApplication, type ValidationError } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { validateEnv, type Env } from './config/env.js';
+import type { AccessClaims } from './auth/auth-user.js';
+import { SESSION_ENDED } from './auth/token.service.js';
 
 export const PHOTO_MAX_BYTES = 150 * 1024;
 export const IMPORT_MAX_BYTES = 20 * 1024 * 1024;
@@ -56,19 +59,31 @@ export function configureApp(app: INestApplication): void {
   });
   // Backup import: JSON up to 20 MB (photos inline), on this route only; everywhere else Nest's default
   // JSON limit applies. Registered before Nest's own parser, which then skips the already-parsed body.
+  // Parsing 20 MB happens before the guards, so the access token is verified first (same JwtService, secret
+  // and claims as JwtAuthGuard) and anonymous callers get 401 without the body being read. The guards still
+  // run afterwards (active user, token_version, admin:import permission).
   const importJson = express.json({ limit: IMPORT_MAX_BYTES });
+  const jwt = app.get(JwtService, { strict: false });
   app.use('/api/v1/admin/import', (req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (req.method !== 'POST') return next();
-    importJson(req, res, (err?: unknown) => {
-      if (!err) return next();
-      const tooLarge = (err as { type?: string }).type === 'entity.too.large';
-      const status = tooLarge ? 413 : 400;
-      res.status(status).json({
-        error: {
-          status,
-          code: tooLarge ? 'PAYLOAD_TOO_LARGE' : 'BAD_REQUEST',
-          message: tooLarge ? 'The file is too large.' : 'This is not a supported backup file.',
-        },
+    const [scheme, token] = (req.headers.authorization ?? '').split(' ');
+    const verified = scheme === 'Bearer' && token ? jwt.verifyAsync<AccessClaims>(token).then(() => true, () => false) : Promise.resolve(false);
+    void verified.then((ok) => {
+      if (!ok) {
+        res.status(401).json({ error: { status: 401, code: 'UNAUTHORIZED', message: SESSION_ENDED } });
+        return;
+      }
+      importJson(req, res, (err?: unknown) => {
+        if (!err) return next();
+        const tooLarge = (err as { type?: string }).type === 'entity.too.large';
+        const status = tooLarge ? 413 : 400;
+        res.status(status).json({
+          error: {
+            status,
+            code: tooLarge ? 'PAYLOAD_TOO_LARGE' : 'BAD_REQUEST',
+            message: tooLarge ? 'The file is too large.' : 'This is not a supported backup file.',
+          },
+        });
       });
     });
   });

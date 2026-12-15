@@ -43,7 +43,13 @@ const PHOTO_SIZE = 'The photo is too large.';
 /** Review Focus 6: nothing but an inline JPEG / PNG / WebP is accepted as a photo. */
 const PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 const ISO_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/;
-const CODE_RE = { workers: /^W(\d+)$/, payments: /^P(\d{6,})$/, expenses: /^X(\d{6,})$/ } as const;
+/** Canonical codes only (as next_code() writes them), bounded so the number is a safe integer and the sequence never overflows. */
+const CODE_RE = { workers: /^W(\d{2,6})$/, payments: /^P(\d{6,9})$/, expenses: /^X(\d{6,9})$/ } as const;
+const CODE_WIDTH = { workers: 2, payments: 6, expenses: 6 } as const;
+const CODE_PREFIX = { workers: 'W', payments: 'P', expenses: 'X' } as const;
+const canonical = (section: Section, n: number) => `${CODE_PREFIX[section]}${String(n).padStart(CODE_WIDTH[section], '0')}`;
+/** Parsed number of an already validated code. */
+const codeNumber = (section: Section, code: string) => Number(CODE_RE[section].exec(code)![1]);
 const CODE_MSG = {
   workers: 'Use a worker code like W01.',
   payments: 'Use a payment code like P000001.',
@@ -53,6 +59,9 @@ const DUP_CODE = 'This code appears more than once in the file.';
 const IQAMA_TAKEN = 'Another worker already has this Iqama number.';
 const PASSPORT_TAKEN = 'Another worker already has this passport number.';
 const ALERT_DAYS = 'Enter a number of days from 1 to 365.';
+const WRONG_TYPE = 'Enter a single value.';
+/** Longest base64 text that can decode to at most PHOTO_MAX_BYTES (checked before decoding). */
+const PHOTO_MAX_BASE64 = Math.ceil(PHOTO_MAX_BYTES / 3) * 4;
 const SEQUENCES = { workers: 'worker_code_seq', payments: 'payment_code_seq', expenses: 'expense_code_seq' } as const;
 /** Serialises import and sample reset (any constant; also taken by SampleResetService). */
 export const ADMIN_LOCK = 4_219_001;
@@ -92,24 +101,49 @@ interface Plan {
   expenses: CleanExpense[];
 }
 
-/** Collects problems with file paths like `workers[3].iqama`. */
+/** Collects problems with file paths like `workers[3].iqama`; one problem per path (the first found). */
 class Problems {
   readonly list: Problem[] = [];
+  private readonly paths = new Set<string>();
   constructor(private readonly names: Partial<Record<Section, Record<string, string>>> = {}) {}
   add(section: Section | null, index: number | null, field: string | null, message: string): void {
     const name = section && field ? (this.names[section]?.[field] ?? field) : field;
     const base = section === null ? '' : index === null ? section : `${section}[${index}]`;
-    this.list.push({ path: [base, name].filter(Boolean).join('.'), message });
+    const path = [base, name].filter(Boolean).join('.');
+    if (this.paths.has(path)) return;
+    this.paths.add(path);
+    this.list.push({ path, message });
   }
 }
 
-/** Runs the DTO's class-validator rules; returns the transformed instance and adds one problem per bad field. */
-async function check<T extends object>(cls: new () => T, plain: Row, p: Problems, section: Section | null, i: number | null, prefix?: string): Promise<{ dto: T; bad: Set<string> }> {
-  const dto = plainToInstance(cls, plain);
+/**
+ * Runs the DTO's class-validator rules; returns the transformed instance and adds one problem per bad field.
+ * Every DTO field is a scalar, so objects / arrays are reported (and dropped) before class-transformer sees them.
+ * Unknown fields are ignored on purpose (old or newer backups may carry extra keys); only DTO fields are written.
+ * `field` reports every problem under one name; `prefix` prepends a path (e.g. `company.`).
+ */
+async function check<T extends object>(
+  cls: new () => T,
+  raw: Row,
+  p: Problems,
+  section: Section | null,
+  i: number | null,
+  opts: { field?: string; prefix?: string } = {},
+): Promise<{ dto: T; bad: Set<string> }> {
   const bad = new Set<string>();
+  const at = (k: string) => opts.field ?? `${opts.prefix ?? ''}${k}`;
+  const plain: Row = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'object' && v !== null) {
+      bad.add(k);
+      p.add(section, i, at(k), WRONG_TYPE);
+    } else plain[k] = v;
+  }
+  const dto = plainToInstance(cls, plain);
   for (const e of await validate(dto)) {
+    if (bad.has(e.property)) continue;
     bad.add(e.property);
-    p.add(section, i, prefix ?? e.property, Object.values(e.constraints ?? {})[0] ?? 'Invalid value.');
+    p.add(section, i, at(e.property), Object.values(e.constraints ?? {})[0] ?? 'Invalid value.');
   }
   return { dto, bad };
 }
@@ -144,6 +178,8 @@ export class ImportService {
     return this.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(${ADMIN_LOCK}::bigint)`;
+        // Blocks concurrent inserts into the business tables until commit (the advisory lock only serialises admin jobs).
+        await tx.$executeRawUnsafe('LOCK TABLE "public"."workers", "public"."payments", "public"."expenses" IN SHARE ROW EXCLUSIVE MODE');
         await this.assertEmpty(tx);
         const counts = await this.write(tx, plan, me);
         await this.audit.record(tx, {
@@ -194,9 +230,7 @@ export class ImportService {
       p.add(null, null, 'company', NOT_A_BACKUP);
       return null;
     }
-    const before = p.list.length;
-    const { dto, bad } = await check(UpdateCompanyDto, c, p, null, null);
-    p.list.slice(before).forEach((x) => (x.path = `company.${x.path}`));
+    const { dto, bad } = await check(UpdateCompanyDto, c, p, null, null, { prefix: 'company.' });
     const messages = { name: NAME_MESSAGE, type: TYPE_MESSAGE, unifiedNumber: UNIFIED_MESSAGE };
     for (const [k, msg] of Object.entries(messages)) {
       if (!bad.has(k) && (dto as Row)[k] === undefined) p.add(null, null, `company.${k}`, msg);
@@ -218,16 +252,18 @@ export class ImportService {
     return { installmentAmount: String(s.installmentAmount).trim(), iqamaAlertDays: days as number };
   }
 
-  private codeCheck(section: Section, code: unknown, seen: Set<string>, p: Problems, i: number, required: boolean): string | null {
+  /** A canonical, bounded code (W01, P000001…), unique by numeric value within the file. */
+  private codeCheck(section: Section, code: unknown, seen: Set<number>, p: Problems, i: number, required: boolean): string | null {
     if ((code === undefined || code === null) && !required) return null;
     const m = typeof code === 'string' ? CODE_RE[section].exec(code) : null;
-    if (!m || Number(m[1]) < 1) {
+    const n = m ? Number(m[1]) : 0;
+    if (!m || n < 1 || code !== canonical(section, n)) {
       p.add(section, i, 'code', CODE_MSG[section]);
       return null;
     }
-    if (seen.has(code as string)) p.add(section, i, 'code', DUP_CODE);
-    seen.add(code as string);
-    return code as string;
+    if (seen.has(n)) p.add(section, i, 'code', DUP_CODE);
+    seen.add(n);
+    return code;
   }
 
   private photo(v: unknown, p: Problems, i: number): CleanWorker['photo'] {
@@ -237,7 +273,12 @@ export class ImportService {
       p.add('workers', i, 'photo', PHOTO_TYPE);
       return null;
     }
-    const data = Buffer.from((v as string).slice((v as string).indexOf(',') + 1), 'base64');
+    const text = (v as string).slice((v as string).indexOf(',') + 1);
+    if (text.length > PHOTO_MAX_BASE64) {
+      p.add('workers', i, 'photo', PHOTO_SIZE);
+      return null;
+    }
+    const data = Buffer.from(text, 'base64');
     if (data.length > PHOTO_MAX_BYTES) {
       p.add('workers', i, 'photo', PHOTO_SIZE);
       return null;
@@ -253,7 +294,7 @@ export class ImportService {
   /** Returns code -> new worker uuid for every worker whose code is usable. */
   private async checkWorkers(rows: unknown[], p: Problems, plan: Plan): Promise<Map<string, string>> {
     const nationalities = new Set((await this.prisma.nationality.findMany({ select: { code: true } })).map((n) => n.code));
-    const codes = new Set<string>();
+    const codes = new Set<number>();
     const iqamas = new Set<string>();
     const passports = new Set<string>();
     const ids = new Map<string, string>();
@@ -302,7 +343,7 @@ export class ImportService {
 
   private async checkPayments(rows: unknown[], p: Problems, plan: Plan, workerIds: Map<string, string>): Promise<void> {
     const today = this.today();
-    const codes = new Set<string>();
+    const codes = new Set<number>();
     // Remaining balance per worker, consumed in file order by non-voided payments.
     // Workers with an invalid amount are already reported; their payments skip the balance check.
     const remaining = new Map<string, Prisma.Decimal>();
@@ -324,7 +365,7 @@ export class ImportService {
       if (!optionalTs(raw.voidedAt)) p.add('payments', i, 'voidedAt', M.date);
       let voidReason: string | null = null;
       if (voided) {
-        const v = await check(VoidPaymentDto, { reason: raw.voidReason }, p, 'payments', i, 'voidReason');
+        const v = await check(VoidPaymentDto, { reason: raw.voidReason }, p, 'payments', i, { field: 'voidReason' });
         voidReason = v.dto.reason;
       }
       const left = workerId ? remaining.get(workerId) : undefined;
@@ -340,7 +381,7 @@ export class ImportService {
   }
 
   private async checkExpenses(rows: unknown[], p: Problems, plan: Plan, workerIds: Map<string, string>): Promise<void> {
-    const codes = new Set<string>();
+    const codes = new Set<number>();
     for (const [i, raw] of rows.entries()) {
       if (!isRow(raw)) {
         p.add('expenses', i, null, NOT_A_BACKUP);
@@ -359,7 +400,8 @@ export class ImportService {
 
   /** Moves a code sequence past the highest imported number (never backwards: codes are never reused). */
   private async advance(tx: Tx, section: Section, codes: (string | null)[]): Promise<void> {
-    const max = codes.reduce((m, c) => (c ? Math.max(m, Number(CODE_RE[section].exec(c)![1])) : m), 0);
+    // Codes were validated as at most 9 digits, so the numbers are exact and far below the bigint limit.
+    const max = codes.reduce((m, c) => (c ? Math.max(m, codeNumber(section, c)) : m), 0);
     if (max === 0) return;
     const seq = SEQUENCES[section];
     await tx.$queryRawUnsafe(`SELECT setval('${seq}', GREATEST($1::bigint, (SELECT last_value FROM ${seq})))::text AS v`, max);

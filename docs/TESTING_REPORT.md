@@ -1,6 +1,6 @@
 # Testing Report
 
-Last updated: 2026-12-15 (Task 34, branch `feat/fullstack`).
+Last updated: 2026-12-15 (Task 35, branch `feat/fullstack`).
 
 ## Suite counts
 
@@ -14,6 +14,38 @@ Last updated: 2026-12-15 (Task 34, branch `feat/fullstack`).
 
 Playwright HTML report: `playwright-report/index.html` (git-ignored; open with `npx playwright show-report`).
 Failure traces and screenshots go to `test-results/` (git-ignored).
+
+## Running everything: `npm run test:all`
+
+`test:all` runs the four suites one after another and stops at the first failure:
+
+1. `npm --prefix backend test`;
+2. `npm --prefix backend run test:e2e`;
+3. `npm test`;
+4. `npm run test:e2e`.
+
+The suites cannot collide:
+
+- Backend e2e uses `kafala_test` in-process through supertest, so it opens no ports.
+- Playwright uses `kafala_e2e` on ports 3100, 4100 and 4101.
+- Nothing touches the dev database `kafala`, or ports 3000/4000.
+
+Stop `npm run dev:all` first, because Next 16 allows one `next dev` per project directory.
+
+Final run (Task 35, 2026-12-15, after the pg@9 fix): exit code 0.
+
+```
+backend unit      Test Files  14 passed (14)   Tests  69 passed (69)    Duration 2.32s
+backend e2e       Test Files  19 passed (19)   Tests  398 passed (398)  Duration 105.29s
+frontend node     # pass 4   # fail 0
+frontend vitest   Test Files  24 passed (24)   Tests  240 passed (240)  Duration 13.05s
+playwright        30 passed (2.2m)
+```
+
+The pg deprecation warning ("Calling client.query() when the client is already executing a query…") no longer
+appears. Task 35 checked this with a `pg` `Client.query` probe loaded via `NODE_OPTIONS=--require …` during the full backend
+e2e run. It recorded 0 overlapping queries; before the fix, it saw them on every payment write and on worker reloads
+inside transactions.
 
 ## Playwright suite
 
@@ -57,5 +89,6 @@ Failure traces and screenshots go to `test-results/` (git-ignored).
 | 3 | auth + finance + roles, `--repeat-each=3` | 48 passed (2.6 min) |
 | 4 | full suite | 30 passed (1.8 min) |
 | 5 | full suite after the review tightening (HTML report kept) | 30 passed (1.8 min) |
+| 6 | full suite inside `npm run test:all` (Task 35, after the pg@9 fix) | 30 passed (2.2 min) |
 
 No flaky tests were seen in these runs.

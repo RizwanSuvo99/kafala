@@ -36,6 +36,82 @@
 | 32 | Users and audit pages | done | `/users` (`users:manage`): table name/email/role/status/last login, debounced search + role + status filters in the URL (whitelisted), Pagination; "+ Add user" (`components/UserForm.jsx`, client checks reuse the server messages) shows the temporary password once in `SecretDialog` (Copy via `navigator.clipboard`, select-text fallback; held only in dialog state, dropped on close); row actions Edit role, Disable/Enable (Confirm), Reset link (shown once); none of Edit role/Disable/Reset link on your own row; role validated against GET /roles keys; Disabled badge tone; 409 (last admin, disabled user) toasted; ids UUID-checked + encoded in paths. `/audit` (`audit:read`): time/user/action/summary, Record type + From/To filters (from > to blocks the request), Pagination, expandable key/from/to changes table rendered as text. Without the permission both pages show "You do not have permission to do this." and request nothing (`NoPermission` in ui.jsx). setParams builds on the last requested query so two quick filter changes both stick. Arabic for all new strings and the users/audit backend messages. `npm test`: node --test 4 pass; vitest 207 pass (22 files; new `users.test.jsx` 14, `audit-page.test.jsx` 8); RED first (missing pages, then the quick-filter regression); `npm run build` clean. Playwright on kafala_e2e: 39/39 PASS, kafala_e2e restored from a pg_dump afterwards |
 | 33 | Translations and the final frontend sweep | done | `tests/unit/i18n.test.js`: every `t('…')`/`label="…"` literal in app/, components/, lib/ has Arabic; every sentence-shaped message literal in backend/src (exceptions, `fields`, class-validator `message`, constants) has Arabic, except `${…}`-interpolated ones (amounts/emails, shown as written, Review Focus 4) and a checked list of audit summaries/sample notes; role labels admin/hr/finance/viewer translated; lib/api.js own messages translated; placeholders kept; orphans are a separate hard assertion (only the 3 dynamic `{adjective} Workers` keys allowed); real `t()` in Arabic falls back to the English text for an untranslated message. 26 missing backend messages added plus the new 429 message ("Choose a range of 36 months or less." and "Enter a single value." were already added in T31; the scan asserts it finds them); 13 orphan entries removed. Every 429 now shows "Too many requests. Please wait a minute and try again." (translated) instead of the throttler text. Shared `lib/useUrlParams.js` (pending query strings tracked in a ref touched only in handlers/layout effect) used by dashboard, payments, kafala, finance, worker directory, users, audit: two quick filter changes both survive. `npm test`: node --test 4 pass; vitest 224 pass (24 files; new `i18n.test.js` 8, `useUrlParams.test.jsx` 8, +1 api); RED first (5 i18n/api failures + missing hook; the Task 32 ref-in-render approach fails the interleaved-change test); `npm run build` clean |
 | 34 | Playwright end-to-end suite | done | `npm run test:e2e`: 30 passed in 9 spec files (auth 8, roles 4, workers 5, finance 4, expenses 1, dashboard 2, reports 1, admin 4, i18n 1). Full suite green twice (plus a final run for the HTML report), and auth/finance/roles `--repeat-each=3` 48/48. `playwright.config.mjs` starts Nest :4100, a second Nest :4101 with `JWT_ACCESS_TTL=5s` (only the token-expiry test routes to it), and `next dev` :3100 (`API_ORIGIN=http://localhost:4100`), all on `kafala_e2e` with raised throttle limits. Global setup migrates and seeds via the guarded `resetDb` + `seedReference`/`seedSample` + one user per role (+ `firstlogin`); each spec reseeds. The import test empties the business tables with `pg` (no test-only endpoint). No app defects found. Counts for every suite in `docs/TESTING_REPORT.md`; HTML report `playwright-report/index.html` |
-| 35 | Developer workflow, documentation and final audit | pending | |
+| 35 | Developer workflow, documentation and final audit | done | Root `dev:all` (`docker compose up -d --wait --no-recreate db` + `concurrently` db/api/web), `test:all`, backend `db:deploy`; `express` declared as a backend dependency; pg@9 deprecation fixed (no parallel queries on a transaction connection; a pg `Client.query` probe saw 0 overlapping queries in the full e2e run); `docker-compose.yml` container name, host port and volume name parameterised (defaults unchanged, same config hash); docs: `BACKEND_ARCHITECTURE`, `DATABASE_SCHEMA`, `API_DOCUMENTATION` (48 routes, diffed against `test/helpers/routes.ts`), `AUTHENTICATION_AND_AUTHORIZATION`, `DEVELOPMENT_SETUP`, `DEPLOYMENT_GUIDE`, `TESTING_REPORT`, README. `DEVELOPMENT_SETUP.md` followed in a fresh clone on a separate stack (kafala_fresh, 5441): migrate, seed, `npm run dev:all`, admin login + forced change + dashboard in a browser; stack torn down. `npm run test:all`: backend unit 69, backend e2e 398, frontend 4 + 240, Playwright 30, all passed |
 
 Note: `docker/postgres-init/01-init.sh` runs only on first volume initialisation. To change passwords later use `ALTER ROLE kafala_app PASSWORD '...'` (and update `.env`).
+
+## Final audit: discovery report §14, row by row
+
+Status key: **Done**, i.e. backed by PostgreSQL through the API and enforced on the server. **Changed** means replaced by a
+safer design. **Partial** and **Out of scope** are as stated. Evidence is a test name from the backend e2e (`be:`),
+frontend unit (`fe:`) or Playwright (`pw:`) suites, all green in the Task 35 `npm run test:all` run, or a manual check.
+
+| Feature (§14) | Before | Now | Evidence |
+|---|---|---|---|
+| Sidebar & responsive shell | Frontend | Done: auth gate, user menu, nav filtered by permission, Escape closes the drawer | fe: `shell.test.jsx`; pw: roles "viewer sees no action buttons on /workers, /finance or /worker/W01" |
+| EN/AR language + RTL | Frontend, 4 strings missing | Done: per-user language saved on the server; the 4 missing strings and all new and server messages translated | fe: `i18n.test.js` (every UI literal and backend message has Arabic); pw: i18n "switch to Arabic, then dir=rtl, then a server field error appears in Arabic" |
+| Dashboard KPIs & charts | Dummy data | Done: SQL aggregates, From/To range, recent activity | be: dashboard "reports the sample figures", "voiding a payment changes paid and paidInPeriod"; pw: dashboard "the date range changes…"; fe: `dashboard-page.test.jsx` |
+| Iqama expiry alerts | Dummy data | Done: computed on the server from `app_settings.iqama_alert_days`. Scheduled reminders and Muqeem sync are out of scope (non-goals). | be: dashboard "lists iqama alerts in date order"; pw: "the Iqama alerts list W14 first" |
+| Company profile | Static, read-only | Done: `company_profile` table, Admin edit, audited | be: reference "admin PATCH updates, trims, audits company.update with a diff"; fe: `company-page.test.jsx` |
+| Worker list, filters | Frontend | Done: server-side filters (nationality, Kafala/employment/Iqama status, archived) | be: workers "combines filters", "filters by iqamaStatus in SQL" |
+| Worker search | Name substring | Done: name, ID, Iqama, passport | be: workers "searches by name, code, iqama and passport"; pw: workers search `2000000003` → W03 |
+| Sorting / pagination | Not implemented | Done: server-side sort and pagination on every list | be: workers "sorts by remaining, and rejects unknown sorts", "paginates the sample list"; pw: "pagination reaches page 2" |
+| Add / edit worker | Frontend | Done: same validation messages on the server, duplicate checks, field-level permissions | be: workers "creates as HR without an amount…", "rejects duplicate iqama / passport with 409 field errors"; pw: "adding a worker navigates to W21", "a duplicate Iqama shows the field error" |
+| Delete worker (cascade) | Frontend hard delete | Changed: archive and restore (Admin). Payments and expenses are kept. | be: workers "archive hides from HR; admin sees with archived=true; restore works…", "restore conflicts when the iqama was reused"; pw: "archive, then restore as Admin" |
+| Worker photo | data-URL in localStorage | Done: `worker_photos` bytea, magic-byte check, served with auth | be: photos (7 tests, e.g. "rejects a PNG sent as image/jpeg…") |
+| Document attachments | Not implemented | **Out of scope** (spec §2 non-goal) | – |
+| Kafala status tracking | Frontend | Done: Kafala page, transfer date required for Completed (DB CHECK + DTO), changes audited | be: workers "PATCH enforces amount/record permissions, audits kafalaStatus…"; fe: `kafala-page.test.jsx` |
+| Kafala transfer workflow / history | Not implemented | **Partial**: every status change is in the audit log (from/to) and in the worker's Activity card. There is no separate transfer workflow; government transfer steps are out of scope. | be: workers "every write creates an audit row; activity feed…" |
+| Installment plan calculation | Frontend (tested) | Done: `computePlan` on the server in halalas; the client copy is kept for the live preview | be unit: plan tests; `tests/finance.test.js` (4) |
+| Update Kafala amount | Frontend | Done: `workers:update-amount`; not below the amount paid (row lock); audited | be: amount "rejects an amount below what is already paid", "30000 -> 36000 makes the plan months 6…"; fe: `money-forms.test.jsx` |
+| Record payment | Simulated | Done as a ledger entry: row lock, balance check, Riyadh "no future date", Idempotency-Key. Real money movement is out of scope. | be: payments "two parallel 6000 payments… exactly one succeeds", Idempotency tests; pw: finance "record a payment of 6000 on W03…", "double-clicking Save creates one payment" |
+| Edit payment | Not implemented | Done | be: payments "editing: balance check excludes the edited payment…"; pw: "edit a payment" |
+| Delete payment | Frontend hard delete | Changed: void with a reason; voided rows stay visible | be: payments "void excludes the payment from paid and the list; includeVoided shows it"; pw: "void with a reason restores the balance" |
+| Payment history & filter | Frontend | Done: worker, method, date range, show voided; server pagination | be: payments "list: filters, sort, pagination, q and meta.totalAmount"; fe: `payments-page.test.jsx` |
+| Company expenses add/delete | Frontend | Done: delete is a soft delete | be: expenses "soft delete: absent from list and totals…"; pw: expenses "HR adds an expense; Finance edits it to Paid and then deletes it" |
+| Edit expense / Planned→Paid | Not implemented | Done | be: expenses "HR creates…; HR updates Planned -> Paid"; pw: same expenses test |
+| Monthly cash-flow projection | Computed in browser | Done: on the server (recorded months in range + 6 projected) | be: dashboard "projects six months after the current month and records the range" |
+| Configurable monthly installment | Constant 6000 | **Partial**: moved to `app_settings.installment_amount` and used everywhere. It is read-only in the UI by design (spec §14.2: changing it rewrites every plan, so that is the owner's decision). | be: finance "uses installment from settings" |
+| Excel export | Client-side | Done: still client-side, fed by `GET /reports/export-data` (audited) | be: reports "exports the selected nationality only"; pw: reports "Excel and PDF downloads…"; fe: `export.test.js` |
+| PDF report / profile PDF | Client-side, English | Done, still English only. Arabic-font PDFs are out of scope (non-goal). | pw: reports (PDF `%PDF`, non-zero size); fe: `export.test.js` |
+| Backup download | localStorage JSON | Done: server v2 JSON (Admin, audited). Disaster recovery is nightly `pg_dump` (`DEPLOYMENT_GUIDE.md` §7). | be: admin "backup -> empty database -> import v2 gives identical data…"; pw: admin "download a backup" |
+| Restore from backup | Shallow validation | Done as "Import backup" into an empty database only (v1 and v2). Every record is deep-validated; the whole file is rejected with a problem report. | be: admin "rejects v1-bad.json as a whole with every problem listed and writes nothing", "returns 409 when any business row exists"; pw: "import a backup into an empty database" |
+| Reset to sample data | Frontend | Done: Admin only, only when `ALLOW_SAMPLE_RESET=true` and not production | be: admin "sample reset wipes business data…", "…returns 403 when the flag is off"; pw: "sample-reset puts the sample data back" |
+| "Verified by admin" record tag | UI only | Done: `workers:verify` (Admin), stamps `verified_by`/`verified_at`; a non-admin edit resets it to entered | be: workers "HR edit of a verified worker reverts the record to entered; admin edit keeps it" |
+| "Charged to worker" | Hard-coded 0 | Unchanged (policy display: the company pays; there is no worker-charge model) | code check: still rendered in `app/kafala/page.js` and `app/worker/[id]/page.js` |
+| Authentication / login | Not implemented | Done: Argon2id, JWT + rotating refresh cookie, lockout, forced first change, reset by email or admin link | be: auth (32 tests), password-reset (12); pw: auth (8 tests incl. two tabs and mid-form token expiry) |
+| Roles & permissions | Not implemented | Done: Admin, HR, Finance, Viewer, enforced on the server; the UI hides controls | be: rbac-matrix (42 protected routes × 4 roles + anonymous + public); pw: roles (4 tests incl. a viewer POST → 403) |
+| Audit log | Not implemented | Done: same-transaction rows, Admin `/audit` page, dashboard recent activity, worker activity | be: audit "record inside a transaction that throws leaves no row", "GET /audit is 403 for HR…"; fe: `audit-page.test.jsx` |
+| Notifications (email/SMS) | Not implemented | **Out of scope** (non-goal). Only password-reset email exists (SMTP optional). | – |
+| Government integrations (Muqeem/Qiwa/Absher/GOSI/Mudad) | Not implemented | **Out of scope** (non-goal); the disclaimer is kept | – |
+| Multi-user / multi-device sync | Manual JSON only | Done: one shared PostgreSQL database; sessions per user and device | pw: auth "two tabs reloaded at the same time both stay logged in"; manual: fresh-clone walkthrough (Task 35) |
+
+### Out of scope (spec §2 non-goals)
+
+- Government integrations (Muqeem, Qiwa, Absher, GOSI, Mudad). The app does not carry out or confirm a Kafala transfer.
+- Document uploads (passport, Iqama or contract scans).
+- Payroll.
+- Multi-company tenancy.
+- Email/SMS reminders and notifications.
+- Arabic-font PDFs.
+- An editable role/permission matrix in the UI.
+- Real money movement. "Record payment" is a ledger entry.
+
+### Open items (known gaps, not blocking)
+
+- Audit summaries and the PDF exports are English only. The audit summary text is not translated in the Arabic UI.
+- A native speaker should review the Arabic wording, including the new server messages.
+- The worker Activity card shows only `worker.*` audit events. That worker's payments and expenses are shown in the
+  profile's own payment and expense tables, but their create, edit and void events are not in the Activity feed.
+- After a successful password change, a transient failure of the follow-up `/auth/refresh` shows an error message,
+  although the password did change.
+- Security limitations, documented in `AUTHENTICATION_AND_AUTHORIZATION.md`:
+  - the lockout counter has no time window;
+  - the refresh lifetime slides, with no absolute cap;
+  - the refresh grace cache is per process (single API instance only);
+  - the audit scrub regex is over-broad;
+  - without `SMTP_URL`, reset links go to the API log.
+- The running dev container `kafala-postgres` was created before Task 2 changed the healthcheck to `-h 127.0.0.1`. So a
+  plain `docker compose up -d db` would recreate it. The data is safe, because it is on the named volume. `dev:all`
+  uses `--no-recreate` to avoid this. The owner can recreate the container at a convenient time.
+- The dev admin still has `must_change_password` set. The owner sets the password at first login.

@@ -30,8 +30,10 @@ function Directory({ title, nationality }) {
 
   const canRestore = can(PERMS.WORKERS_RESTORE);
   const q = sp.get('q') ?? '';
-  const nation = nationality || (sp.get('nationality') ?? '');
-  const status = sp.get('kafalaStatus') ?? '';
+  // Unknown URL values are ignored (treated as "all"), like an unknown sort.
+  const nationCodes = nationalities?.length ? nationalities.map((n) => n.code) : Object.keys(NATIONS);
+  const nation = nationality || (nationCodes.includes(sp.get('nationality')) ? sp.get('nationality') : '');
+  const status = KAFALA.includes(sp.get('kafalaStatus')) ? sp.get('kafalaStatus') : '';
   const sort = SORTS.some(([v]) => v === sp.get('sort')) ? sp.get('sort') : DEFAULT_SORT;
   const page = Math.max(1, Number.parseInt(sp.get('page'), 10) || 1);
   const archived = canRestore && sp.get('archived') === '1';

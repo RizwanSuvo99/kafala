@@ -1,11 +1,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-const nav = vi.hoisted(() => ({ push: null, replace: null }));
+const nav = vi.hoisted(() => ({ push: null, replace: null, search: '' }));
 vi.mock('next/navigation', () => ({
   usePathname: () => '/workers',
   useRouter: () => ({ push: nav.push, replace: nav.replace }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(nav.search),
 }));
 
 const store = vi.hoisted(() => ({ perms: [], notify: null }));
@@ -55,6 +55,7 @@ beforeAll(() => {
 beforeEach(() => {
   nav.push = vi.fn();
   nav.replace = vi.fn();
+  nav.search = '';
   store.notify = vi.fn();
   for (const fn of Object.values(calls.api)) fn.mockReset?.();
   calls.api.blob.mockImplementation(() => new Promise(() => {}));
@@ -201,5 +202,24 @@ describe('WorkerDirectory', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('ignores unknown kafalaStatus, nationality and sort values from the URL', async () => {
+    store.perms = ['workers:read'];
+    nav.search = 'kafalaStatus=Bogus&nationality=XX&sort=password';
+    calls.api.get.mockResolvedValue(page([]));
+    const WorkerDirectory = await load();
+    render(<WorkerDirectory title="All Workers" />);
+    await waitFor(() => expect(calls.api.get).toHaveBeenCalled());
+    const params = calls.api.get.mock.calls[0][1];
+    expect(params.kafalaStatus).toBe('');
+    expect(params.nationality).toBe('');
+    expect(params.sort).toBe('code');
+    nav.search = 'kafalaStatus=Expired&nationality=BD';
+    cleanup();
+    calls.api.get.mockClear();
+    render(<WorkerDirectory title="All Workers" />);
+    await waitFor(() => expect(calls.api.get).toHaveBeenCalled());
+    expect(calls.api.get.mock.calls[0][1]).toMatchObject({ kafalaStatus: 'Expired', nationality: 'BD' });
   });
 });

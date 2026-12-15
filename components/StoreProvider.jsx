@@ -28,8 +28,12 @@ export default function StoreProvider({ children }) {
   const [sessionError, setSessionError] = useState(null); // ApiError status 0: server unreachable, not signed out
   const [signedOut, setSignedOut] = useState(false); // true after an explicit logout (no `next` on the way to /login)
   const [ref, setRef] = useState({ settings: null, nationalities: null, company: null });
+  const [referenceError, setReferenceError] = useState(null); // ApiError from the last reference-data load
+  const [refTick, setRefTick] = useState(0);
+  const reloadReference = useCallback(() => { loadedFor.current = null; setRefTick((n) => n + 1); }, []);
   const [hasSampleData, setHasSampleData] = useState(false);
   const loadedFor = useRef(null);
+  const loadGen = useRef(0); // only the latest reference load may apply its answer
 
   const adopt = useCallback((user) => {
     setSession(user ? { user } : null);
@@ -77,18 +81,27 @@ export default function StoreProvider({ children }) {
   const ready = Boolean(user && !user.mustChangePassword);
   useEffect(() => {
     if (!ready) {
-      if (!user) { loadedFor.current = null; setRef({ settings: null, nationalities: null, company: null }); setHasSampleData(false); }
+      if (!user) { loadedFor.current = null; loadGen.current += 1; setRef({ settings: null, nationalities: null, company: null }); setReferenceError(null); setHasSampleData(false); }
       return;
     }
     if (loadedFor.current === user.id) return;
     loadedFor.current = user.id;
-    const get = (path) => api.get(path).then((r) => r.data, () => null);
+    const gen = ++loadGen.current;
+    setReferenceError(null);
+    // A failed part keeps whatever was loaded before (null on first load) and sets referenceError for a Retry.
+    let failed = null;
+    const get = (path) => api.get(path).then((r) => r.data, (err) => { failed ??= err; return undefined; });
     Promise.all([get('/settings'), get('/nationalities'), get('/company')]).then(([settings, nationalities, company]) => {
-      if (loadedFor.current !== user.id) return;
-      setRef({ settings, nationalities, company });
+      if (gen !== loadGen.current || loadedFor.current !== user.id) return;
+      setRef((prev) => ({
+        settings: settings === undefined ? prev.settings : settings,
+        nationalities: nationalities === undefined ? prev.nationalities : nationalities,
+        company: company === undefined ? prev.company : company,
+      }));
+      setReferenceError(failed);
       if (company?.name) save(COMPANY_NAME_KEY, company.name);
     });
-  }, [ready, user]);
+  }, [ready, user, refTick]);
 
   const value = useMemo(() => {
     const t = (s, vars = {}) => Object.entries(vars).reduce((out, [k, v]) => out.replace(`{${k}}`, v), (lang === 'ar' && ar[s]) || s);
@@ -138,9 +151,10 @@ export default function StoreProvider({ children }) {
         return result.user;
       },
       settings: ref.settings, nationalities: ref.nationalities, company: ref.company,
+      referenceError, reloadReference,
       hasSampleData, setHasSampleData,
     };
-  }, [lang, user, session, sessionReady, sessionError, signedOut, restore, adopt, ref, hasSampleData]);
+  }, [lang, user, session, sessionReady, sessionError, signedOut, restore, adopt, ref, referenceError, reloadReference, hasSampleData]);
 
   return (
     <Ctx.Provider value={value}>

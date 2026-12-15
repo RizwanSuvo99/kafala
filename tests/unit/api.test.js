@@ -184,6 +184,128 @@ describe('api client', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('after clearSession (logout), refreshSession within 10 s makes a real refresh call', async () => {
+    const tab1 = await loadApi();
+    const tab2 = await loadApi();
+    tab1.setAccessToken('A1');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(refreshed('T1')) // tab 2 bootstraps; T1 is broadcast to tab 1
+      .mockResolvedValueOnce(unauthorized()); // tab 1 after logout: the cookie is gone
+    vi.stubGlobal('fetch', fetchMock);
+
+    await tab2.refreshSession();
+    tab1.clearSession();
+    const r = await tab1.refreshSession();
+
+    expect(r).toBeNull();
+    expect(tab1.getAccessToken()).toBeNull();
+    expect(refreshCalls(fetchMock)).toHaveLength(2);
+  });
+
+  it('a shared result from before this call started waiting is not reused', async () => {
+    const tab1 = await loadApi();
+    const tab2 = await loadApi();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(unauthorized()) // tab 1 starts signed out (and is listening from now on)
+      .mockResolvedValueOnce(refreshed('T1'))
+      .mockResolvedValueOnce(refreshed('T2'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await tab1.refreshSession()).toBeNull();
+    await tab2.refreshSession();
+    await new Promise((r) => setTimeout(r, 2));
+    const r = await tab1.refreshSession(); // staleToken null, T1 is < 10 s old but predates this call
+
+    expect(r.accessToken).toBe('T2');
+    expect(refreshCalls(fetchMock)).toHaveLength(3);
+  });
+
+  it('a logout broadcast from another tab clears this tab and fires onSessionEnded', async () => {
+    const tab1 = await loadApi();
+    const tab2 = await loadApi();
+    const ended1 = vi.fn();
+    const ended2 = vi.fn();
+    tab1.onSessionEnded(ended1);
+    tab2.onSessionEnded(ended2);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(refreshed('T1')));
+    await tab2.refreshSession(); // both tabs now hold a channel; tab 2 has T1
+    tab1.setAccessToken('T1');
+
+    tab2.clearSession();
+
+    expect(tab2.getAccessToken()).toBeNull();
+    expect(tab1.getAccessToken()).toBeNull();
+    expect(ended1).toHaveBeenCalledTimes(1);
+    expect(ended2).not.toHaveBeenCalled(); // the tab that logs out handles its own UI
+  });
+
+  it('clearSession during an in-flight refresh discards its result', async () => {
+    const { refreshSession, clearSession, getAccessToken } = await loadApi();
+    let release;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => new Promise((r) => { release = () => r(refreshed('late')); })));
+
+    const p = refreshSession();
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    clearSession();
+    release();
+
+    expect(await p).toBeNull();
+    expect(getAccessToken()).toBeNull();
+  });
+
+  it('retry also 401: onSessionEnded once and no second refresh', async () => {
+    const { api, setAccessToken, onSessionEnded } = await loadApi();
+    setAccessToken('old');
+    const ended = vi.fn();
+    onSessionEnded(ended);
+    const fetchMock = vi.fn().mockImplementation(async (url) => {
+      if (String(url).endsWith('/auth/refresh')) {
+        await new Promise((r) => setTimeout(r, 5));
+        return refreshed('new');
+      }
+      return unauthorized(); // even the new token is rejected (e.g. user deactivated)
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const results = await Promise.allSettled([api.get('/workers'), api.get('/payments'), api.get('/expenses')]);
+
+    expect(results.every((r) => r.status === 'rejected' && r.reason.status === 401)).toBe(true);
+    expect(refreshCalls(fetchMock)).toHaveLength(1);
+    expect(ended).toHaveBeenCalledTimes(1);
+  });
+
+  it('a 401 after the session already ended does not refresh again', async () => {
+    const { api, setAccessToken, clearSession } = await loadApi();
+    setAccessToken('old');
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      clearSession(); // logout happens while the request is in flight
+      return unauthorized();
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const err = await api.get('/workers').catch((e) => e);
+
+    expect(err.status).toBe(401);
+    expect(refreshCalls(fetchMock)).toHaveLength(0);
+  });
+
+  it('post and patch pass FormData and Blob bodies through unchanged', async () => {
+    const { api } = await loadApi();
+    const fetchMock = vi.fn().mockImplementation(async () => json(200, { data: { ok: true } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const form = new FormData();
+    form.append('file', 'x');
+    const blob = new Blob(['{}'], { type: 'application/json' });
+
+    await api.post('/admin/import', form);
+    await api.patch('/x', blob);
+
+    const [postInit, patchInit] = fetchMock.mock.calls.map((c) => c[1]);
+    expect(postInit.body).toBe(form);
+    expect(new Headers(postInit.headers).has('Content-Type')).toBe(false);
+    expect(patchInit.body).toBe(blob);
+  });
+
   it('a network error gives ApiError status 0', async () => {
     const { api, ApiError } = await loadApi();
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));

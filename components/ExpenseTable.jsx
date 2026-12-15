@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useStore } from './StoreProvider';
 import { Badge, Confirm, ErrorState, LoadingState, Pagination } from './ui';
 import { api } from '@/lib/api';
-import { useApi, useOnChange } from '@/lib/useApi';
+import { useApi, useOnChange, usePage } from '@/lib/useApi';
 
 const PAGE_SIZE = 20;
 
@@ -12,13 +12,12 @@ const PAGE_SIZE = 20;
  * Company-side expenses for `query` ({workerId?, category?, status?}), loaded from /expenses with pagination.
  * The Worker column is hidden when the table is for one worker. Edit calls `onEdit(expense)` (shown with `canEdit`);
  * Delete (shown with `canDelete`) is a confirm dialog, then a soft DELETE. `reloadKey` changes make the table reload;
- * `onChanged` runs after a delete.
+ * `onChanged` runs after a delete (the table has already reloaded itself, so the parent should not bump `reloadKey`).
  */
 export default function ExpenseTable({ query = {}, canEdit, canDelete, onEdit, reloadKey, onChanged }) {
   const { t, money, notify } = useStore();
-  const [page, setPage] = useState(1);
+  const [page, setPage] = usePage(JSON.stringify(query));
   const [target, setTarget] = useState(null);
-  useOnChange(JSON.stringify(query), () => setPage(1));
   const { data, meta, error, loading, reload } = useApi('/expenses', { ...query, page, pageSize: PAGE_SIZE });
   useOnChange(reloadKey, reload);
 

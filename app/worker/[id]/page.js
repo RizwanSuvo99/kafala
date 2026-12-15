@@ -39,7 +39,9 @@ export default function Profile() {
   const nation = t(nationalities?.find((n) => n.code === w.nationality)?.label ?? NATIONS[w.nationality]?.label ?? w.nationality);
   const close = () => setDialog(null);
   // After a payment, amount or expense change: the plan, the lists and the activity feed all move.
-  const refresh = () => { reload(); activity.reload(); setListKey((n) => n + 1); };
+  // A change made inside a table: that table reloads itself, so only the worker and the feed move.
+  const refreshWorker = () => { reload(); activity.reload(); };
+  const refresh = () => { refreshWorker(); setListKey((n) => n + 1); };
   const archive = async () => {
     try {
       await api.post(`/workers/${w.id}/archive`);
@@ -91,9 +93,9 @@ export default function Profile() {
         <div className="max-h-80 overflow-auto"><table className="w-full text-sm tabular-nums"><thead className="text-stone-500"><tr>{['Installment', 'Amount', 'Paid', 'Status'].map((h) => <th key={h} className="py-1.5 pe-3 font-medium">{t(h)}</th>)}</tr></thead>
           <tbody>{(p.schedule ?? []).map((s) => <tr key={s.n} className="border-t border-stone-100"><td className="py-1.5 pe-3">{s.n}</td><td className="pe-3">{money(s.amount)}</td><td className="pe-3">{money(s.covered)}</td><td><Badge status={s.status} /></td></tr>)}</tbody></table></div>}
     </Card>
-    {can(PERMS.PAYMENTS_READ) && <Card title={t('Payment History')}><PaymentTable query={{ workerId: w.id }} worker={w} readOnly={archived} reloadKey={listKey} onChanged={refresh} /></Card>}
+    {can(PERMS.PAYMENTS_READ) && <Card title={t('Payment History')}><PaymentTable query={{ workerId: w.id }} worker={w} readOnly={archived} reloadKey={listKey} onChanged={refreshWorker} /></Card>}
     {can(PERMS.EXPENSES_READ) && <Card title={t('Company-side expenses')} action={allowed(PERMS.EXPENSES_CREATE) && <Button variant="primary" onClick={() => setDialog('expense')}>+ {t('Add expense')}</Button>}>
-      <ExpenseTable query={{ workerId: w.id }} canEdit={allowed(PERMS.EXPENSES_UPDATE)} canDelete={allowed(PERMS.EXPENSES_DELETE)} onEdit={(x) => setDialog({ type: 'expense', x })} reloadKey={listKey} onChanged={refresh} />
+      <ExpenseTable query={{ workerId: w.id }} canEdit={allowed(PERMS.EXPENSES_UPDATE)} canDelete={allowed(PERMS.EXPENSES_DELETE)} onEdit={(x) => setDialog({ type: 'expense', x })} reloadKey={listKey} onChanged={refreshWorker} />
     </Card>}
     <Card title={t('Activity')}>
       {activity.error ? <ErrorState error={activity.error} onRetry={activity.reload} />

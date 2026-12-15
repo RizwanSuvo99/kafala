@@ -32,3 +32,9 @@ test('sample data is 20 valid workers with consistent balances', () => {
   const future = monthlySeries(db, new Date(2026, 11, 13)).filter((m) => m.projected);
   assert.equal(future[0].value, t.monthly);
 });
+test('honours a custom installment', () => {
+  const p = plan(12000, [], 5000);
+  assert.equal(p.months, 3);
+  assert.equal(p.final, 2000);
+  assert.equal(plan(12000).months, 2);
+});

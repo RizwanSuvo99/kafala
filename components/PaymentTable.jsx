@@ -5,7 +5,7 @@ import { useStore } from './StoreProvider';
 import { Badge, Button, ErrorState, Field, LoadingState, Modal, Pagination } from './ui';
 import { PaymentForm, useForm } from './forms';
 import { api } from '@/lib/api';
-import { useApi, useOnChange } from '@/lib/useApi';
+import { useApi, useOnChange, usePage } from '@/lib/useApi';
 import { PERMS } from '@/lib/permissions';
 
 const PAGE_SIZE = 20;
@@ -13,16 +13,15 @@ const PAGE_SIZE = 20;
 /**
  * Payments for `query` ({workerId?, method?, from?, to?}), newest first, loaded from /payments with pagination.
  * Row actions: Edit (payments:update) and Void with a reason (payments:void); `readOnly` hides both.
- * `reloadKey` changes make the table reload; `onChanged` runs after an edit or void.
+ * `reloadKey` changes make the table reload; `onChanged` runs after an edit or void (the table has already reloaded
+ * itself, so the parent should not bump `reloadKey` for it).
  */
 export default function PaymentTable({ query = {}, worker, showWorker, readOnly, reloadKey, onChanged }) {
   const { t, money, can } = useStore();
-  const [page, setPage] = useState(1);
   const [showVoided, setShowVoided] = useState(false);
+  const [page, setPage] = usePage(JSON.stringify([query, showVoided]));
   const [editing, setEditing] = useState(null);
   const [voiding, setVoiding] = useState(null);
-  const queryKey = JSON.stringify(query);
-  useOnChange(queryKey, () => setPage(1));
   const { data, meta, error, loading, reload } = useApi('/payments', {
     ...query, includeVoided: showVoided ? 'true' : undefined, page, pageSize: PAGE_SIZE,
   });
@@ -37,7 +36,7 @@ export default function PaymentTable({ query = {}, worker, showWorker, readOnly,
   return <>
     <div className="mb-3 flex justify-end">
       <label className="flex items-center gap-2 text-sm text-stone-700">
-        <input type="checkbox" checked={showVoided} onChange={(e) => { setShowVoided(e.target.checked); setPage(1); }} className="size-4 accent-brand-800" />{t('Show voided')}</label>
+        <input type="checkbox" checked={showVoided} onChange={(e) => setShowVoided(e.target.checked)} className="size-4 accent-brand-800" />{t('Show voided')}</label>
     </div>
     {error ? <ErrorState error={error} onRetry={reload} />
       : loading && !data ? <LoadingState />

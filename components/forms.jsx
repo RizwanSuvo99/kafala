@@ -6,9 +6,10 @@ import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { PERMS } from '@/lib/permissions';
 import { NATIONS, KAFALA, EMPLOYMENT, GENDERS, METHODS, EXPENSE_TYPES } from '@/data/options';
-import { paymentsOf, plan, planOf, MONTHLY } from '@/lib/finance';
+import { plan, MONTHLY } from '@/lib/finance';
 import { validateWorker, validatePayment, validateExpense } from '@/lib/validate';
-import { todayISO } from '@/lib/dates';
+import { todayRiyadh } from '@/lib/dates';
+import { useApi } from '@/lib/useApi';
 
 export function useForm(initial) {
   const [values, setValues] = useState(initial);
@@ -167,60 +168,190 @@ export function WorkerForm({ worker, onClose, onSaved }) {
   );
 }
 
-export function AmountForm({ worker, onClose }) {
-  const { t, db, saveWorker, money } = useStore();
-  const f = useForm({ ...worker, amount: String(worker.amount) });
-  const payments = paymentsOf(db, worker.id);
-  const preview = plan(Number(f.values.amount) || 0, payments);
-  const check = (v) => { const e = validateWorker(v, { paid: preview.paid }).amount; return e ? { amount: e } : {}; };
+/** A random UUID v4; falls back to getRandomValues where randomUUID is missing (it needs a secure context). */
+function newKey() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/** Only the keys whose value changed, mapped through `wireFn`. */
+const changedOnly = (keys, v, initial, wireFn) => Object.fromEntries(keys.filter((k) => v[k] !== initial[k]).map((k) => [k, wireFn(k, v[k])]));
+const moneyWire = (k, v) => (k === 'amount' ? Number(v) : v);
+const str = (v) => (v == null ? '' : String(v));
+
+/** PATCH /workers/:id/amount. The preview uses the configured monthly installment and what is already paid. */
+export function AmountForm({ worker, onClose, onSaved }) {
+  const { t, money, notify, settings } = useStore();
+  const installment = settings?.installmentAmount ?? MONTHLY;
+  const paid = worker.plan?.paid ?? 0;
+  const f = useForm({ amount: String(worker.amount ?? worker.plan?.amount ?? 0) });
+  const preview = plan(Number(f.values.amount) || 0, [{ amount: paid }], installment);
+  const check = (v) => { const e = validateWorker(v, { paid }).amount; return e ? { amount: e } : {}; };
+  const save = async (v) => {
+    const { data } = await api.patch(`/workers/${worker.id}/amount`, { amount: Number(v.amount) });
+    notify(t('Saved'));
+    onSaved?.(data);
+    onClose();
+  };
   return (
     <Modal title={`${t('Update amount')}: ${worker.name}`} onClose={onClose}>
-      <form noValidate onSubmit={f.submit(check, (v) => { saveWorker(v); onClose(); })}>
+      <form noValidate onSubmit={f.submit(check, save)}>
         <Field label="Future Kafala amount" error={f.error('amount')}><input type="number" min="0" step="0.01" {...f.bind('amount')} /></Field>
         <dl className="mt-4 grid grid-cols-3 gap-2 rounded-lg bg-brand-50 p-3 text-center text-sm">
-          {[['Monthly amount', money(MONTHLY)], ['Months', preview.months], ['Remaining', money(preview.remaining)]].map(([k, v]) => (
+          {[['Monthly amount', money(installment)], ['Months', preview.months], ['Remaining', money(preview.remaining)]].map(([k, v]) => (
             <div key={k}><dt className="text-xs text-stone-600">{t(k)}</dt><dd className="font-semibold tabular-nums">{v}</dd></div>))}
         </dl>
-        {preview.months > 0 && preview.final < MONTHLY && <p className="mt-2 text-sm text-gold-800">{t('Final installment {v}', { v: money(preview.final) })}</p>}
-        <Footer onClose={onClose} />
+        {preview.months > 0 && preview.final < installment && <p className="mt-2 text-sm text-gold-800">{t('Final installment {v}', { v: money(preview.final) })}</p>}
+        <Footer onClose={onClose} pending={f.pending} />
       </form>
     </Modal>
   );
 }
 
-export function PaymentForm({ worker, onClose }) {
-  const { t, db, addPayment, money } = useStore();
-  const p = planOf(db, worker);
-  const nextDue = p.schedule.find((s) => s.status !== 'Paid');
-  const f = useForm({ workerId: worker.id, amount: String(nextDue ? Math.round((nextDue.amount - nextDue.covered) * 100) / 100 : 0), date: todayISO(), method: METHODS[0], reference: '', note: '' });
+const PAYMENT_FIELDS = ['amount', 'date', 'method', 'reference', 'note'];
+
+/**
+ * Record (POST /payments) or edit (PATCH /payments/:id, changed fields only) a payment.
+ * Create sends an Idempotency-Key made once per dialog open, so a double click or a retry after a network error
+ * stores exactly one payment; reopening the dialog makes a new key. Dates are plain 'YYYY-MM-DD' strings and may not
+ * be after today in Asia/Riyadh (the server's rule).
+ */
+export function PaymentForm({ mode = 'create', worker, payment, onClose, onSaved }) {
+  const { t, money, notify, settings } = useStore();
+  const edit = mode === 'edit';
+  const installment = settings?.installmentAmount ?? MONTHLY;
+  const [key] = useState(() => (edit ? null : newKey()));
+  const today = todayRiyadh();
+  const p = worker?.plan;
+  const [initial] = useState(() => {
+    if (edit) return Object.fromEntries(PAYMENT_FIELDS.map((k) => [k, str(payment[k])]));
+    const s = p ? plan(p.amount, [{ amount: p.paid }], installment).schedule.find((x) => x.status !== 'Paid') : null;
+    return { amount: String(s ? Math.round((s.amount - s.covered) * 100) / 100 : 0), date: today, method: METHODS[0], reference: '', note: '' };
+  });
+  const f = useForm(initial);
+  // On edit the payment's own amount goes back into the balance; without a plan (e.g. a list row) the server decides.
+  const remaining = p ? p.remaining + (edit ? Number(payment.amount) : 0) : Infinity;
+  const save = async (v) => {
+    let data;
+    if (edit) {
+      const body = changedOnly(PAYMENT_FIELDS, v, initial, moneyWire);
+      data = Object.keys(body).length ? (await api.patch(`/payments/${payment.id}`, body)).data : payment;
+    } else {
+      const body = { workerId: worker.id, ...Object.fromEntries(PAYMENT_FIELDS.map((k) => [k, moneyWire(k, v[k])])) };
+      data = (await api.post('/payments', body, { idempotencyKey: key })).data;
+    }
+    notify(t('Saved'));
+    onSaved?.(data);
+    onClose();
+  };
+  const name = worker?.name ?? payment?.worker?.name ?? '';
   return (
-    <Modal title={`${t('Record payment')}: ${worker.name}`} onClose={onClose}>
-      <form noValidate onSubmit={f.submit((v) => validatePayment(v, p.remaining), (v) => { addPayment(v); onClose(); })} className="grid gap-3">
-        <p className="text-sm text-stone-600">{t('Remaining balance')}: <b className="tabular-nums">{money(p.remaining)}</b> · {t('Company-paid')}</p>
+    <Modal title={`${t(edit ? 'Edit payment' : 'Record payment')}: ${name}`} onClose={onClose}>
+      <form noValidate onSubmit={f.submit((v) => validatePayment(v, remaining), save)} className="grid gap-3">
+        {p && !edit && <p className="text-sm text-stone-600">{t('Remaining balance')}: <b className="tabular-nums">{money(p.remaining)}</b> · {t('Company-paid')}</p>}
         <Field label="Amount" error={f.error('amount')}><input type="number" min="0" step="0.01" {...f.bind('amount')} /></Field>
-        <Field label="Payment date" error={f.error('date')}><input type="date" max={todayISO()} {...f.bind('date')} /></Field>
-        <Field label="Method"><select {...f.bind('method')}>{METHODS.map((m) => <option key={m} value={m}>{t(m)}</option>)}</select></Field>
-        <Field label="Reference"><input {...f.bind('reference')} /></Field>
-        <Field label="Note"><input {...f.bind('note')} /></Field>
-        <Footer onClose={onClose} />
+        <Field label="Payment date" error={f.error('date')}><input type="date" max={today} {...f.bind('date')} /></Field>
+        <Field label="Method" error={f.error('method')}><select {...f.bind('method')}>{METHODS.map((m) => <option key={m} value={m}>{t(m)}</option>)}</select></Field>
+        <Field label="Reference" error={f.error('reference')}><input {...f.bind('reference')} /></Field>
+        <Field label="Note" error={f.error('note')}><input {...f.bind('note')} /></Field>
+        <Footer onClose={onClose} pending={f.pending} />
       </form>
     </Modal>
   );
 }
 
-export function ExpenseForm({ onClose }) {
-  const { t, db, addExpense } = useStore();
-  const f = useForm({ workerId: '', category: EXPENSE_TYPES[0], amount: '', date: todayISO(), status: 'Paid', note: '' });
+/**
+ * Searchable worker select: typing queries /workers?q= (10 per page, 300 ms debounce). Arrow keys move through the
+ * results, Enter picks one, Escape closes the list. `onChange(id)` gets '' while nothing is picked.
+ */
+function WorkerPicker({ id, value, onChange, invalid }) {
+  const { t } = useStore();
+  const [text, setText] = useState('');
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  useEffect(() => {
+    const timer = setTimeout(() => setQ(text.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [text]);
+  const { data, loading } = useApi(open ? '/workers' : null, { q, pageSize: 10, sort: 'code' });
+  const list = open ? data ?? [] : [];
+  const listId = `${id}-list`;
+  const label = (w) => `${w.code} · ${w.name}`;
+  const pick = (w) => { onChange(w.id); setText(label(w)); setOpen(false); setActive(-1); };
+  const onKeyDown = (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!open) { setOpen(true); return; }
+      const n = list.length;
+      if (n) setActive((i) => (e.key === 'ArrowDown' ? (i + 1) % n : (i <= 0 ? n - 1 : i - 1)));
+    } else if (e.key === 'Enter') {
+      if (open) e.preventDefault();
+      if (open && list[active]) pick(list[active]);
+    } else if (e.key === 'Escape' && open) {
+      e.preventDefault();
+      e.stopPropagation(); // close the list, not the dialog
+      setOpen(false);
+    }
+  };
+  return <div className="relative">
+    <input id={id} type="text" role="combobox" autoComplete="off" aria-autocomplete="list" aria-expanded={open} aria-controls={listId}
+      aria-activedescendant={open && list[active] ? `${listId}-${list[active].id}` : undefined} aria-invalid={!!invalid}
+      aria-label={t('Worker')} className={inputClass} value={text} placeholder={t('Search by name or ID')}
+      onChange={(e) => { setText(e.target.value); setOpen(true); setActive(-1); if (value) onChange(''); }}
+      onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKeyDown} />
+    {open && <ul id={listId} role="listbox" aria-label={t('Worker')} className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-md border border-stone-200 bg-white py-1 text-sm shadow-lg">
+      {list.map((w, i) => <li key={w.id} id={`${listId}-${w.id}`} role="option" aria-selected={w.id === value || i === active}
+        className={`cursor-pointer px-3 py-1.5 font-normal ${i === active ? 'bg-brand-50' : ''}`}
+        onMouseDown={(e) => e.preventDefault()} onClick={() => pick(w)}><span className="tabular-nums text-stone-500">{w.code}</span> · <bdi>{w.name}</bdi></li>)}
+      {!list.length && <li className="px-3 py-1.5 font-normal text-stone-500">{loading ? `${t('Loading records')}…` : t('No worker matches this search.')}</li>}
+    </ul>}
+  </div>;
+}
+
+const EXPENSE_FIELDS = ['category', 'amount', 'date', 'status', 'note'];
+
+/**
+ * Add (POST /expenses) or edit (PATCH /expenses/:id, changed fields only) a company-side expense.
+ * With a fixed `worker` (or on edit) the worker is shown, not chosen; otherwise it is picked with WorkerPicker.
+ */
+export function ExpenseForm({ mode = 'create', worker, expense, onClose, onSaved }) {
+  const { t, notify } = useStore();
+  const edit = mode === 'edit';
+  const fixed = edit ? expense.worker ?? worker : worker;
+  const [initial] = useState(() => (edit
+    ? { workerId: expense.workerId, ...Object.fromEntries(EXPENSE_FIELDS.map((k) => [k, str(expense[k])])) }
+    : { workerId: worker?.id ?? '', category: EXPENSE_TYPES[0], amount: '', date: todayRiyadh(), status: 'Paid', note: '' }));
+  const f = useForm(initial);
+  const save = async (v) => {
+    let data;
+    if (edit) {
+      const body = changedOnly(EXPENSE_FIELDS, v, initial, moneyWire);
+      data = Object.keys(body).length ? (await api.patch(`/expenses/${expense.id}`, body)).data : expense;
+    } else {
+      data = (await api.post('/expenses', { workerId: v.workerId, ...Object.fromEntries(EXPENSE_FIELDS.map((k) => [k, moneyWire(k, v[k])])) })).data;
+    }
+    notify(t('Saved'));
+    onSaved?.(data);
+    onClose();
+  };
   return (
-    <Modal title={t('Add expense')} onClose={onClose}>
-      <form noValidate onSubmit={f.submit(validateExpense, (v) => { addExpense(v); onClose(); })} className="grid gap-3">
-        <Field label="Worker" error={f.error('workerId') && t('Choose a worker')}><select {...f.bind('workerId')}><option value="">{t('Choose a worker')}</option>{db.workers.map((w) => <option key={w.id} value={w.id}>{w.name} ({w.id})</option>)}</select></Field>
-        <Field label="Category"><select {...f.bind('category')}>{EXPENSE_TYPES.map((m) => <option key={m} value={m}>{t(m)}</option>)}</select></Field>
+    <Modal title={t(edit ? 'Edit expense' : 'Add expense')} onClose={onClose}>
+      <form noValidate onSubmit={f.submit(validateExpense, save)} className="grid gap-3">
+        {fixed
+          ? <Field label="Worker"><input id="f-workerId" readOnly className={inputClass} value={fixed.code ? `${fixed.code} · ${fixed.name}` : fixed.name ?? ''} /></Field>
+          : <Field label="Worker" error={f.error('workerId')}><WorkerPicker id="f-workerId" value={f.values.workerId} invalid={!!f.error('workerId')}
+            onChange={(workerId) => f.setValues((v) => ({ ...v, workerId }))} /></Field>}
+        <Field label="Category" error={f.error('category')}><select {...f.bind('category')}>{EXPENSE_TYPES.map((m) => <option key={m} value={m}>{t(m)}</option>)}</select></Field>
         <Field label="Amount" error={f.error('amount')}><input type="number" min="0" step="0.01" {...f.bind('amount')} /></Field>
         <Field label="Date" error={f.error('date')}><input type="date" {...f.bind('date')} /></Field>
-        <Field label="Status"><select {...f.bind('status')}><option value="Paid">{t('Paid')}</option><option value="Planned">{t('Planned')}</option></select></Field>
-        <Field label="Note"><input {...f.bind('note')} /></Field>
-        <Footer onClose={onClose} />
+        <Field label="Status" error={f.error('status')}><select {...f.bind('status')}><option value="Paid">{t('Paid')}</option><option value="Planned">{t('Planned')}</option></select></Field>
+        <Field label="Note" error={f.error('note')}><input {...f.bind('note')} /></Field>
+        <Footer onClose={onClose} pending={f.pending} />
       </form>
     </Modal>
   );

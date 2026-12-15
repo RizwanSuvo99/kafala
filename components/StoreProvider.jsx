@@ -11,10 +11,6 @@ export const COMPANY_NAME_KEY = 'kafala-company-name';
 const Ctx = createContext(null);
 export const useStore = () => useContext(Ctx);
 
-// Legacy v1 backup check, still imported by the settings page until Task 31 moves backups to /admin/*.
-export const isBackup = (d) => d && d.version === 1 && ['workers', 'payments', 'expenses'].every((k) => Array.isArray(d[k]))
-  && d.workers.every((w) => w.id && w.name && ['BD', 'PK', 'IN'].includes(w.nationality));
-
 const save = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
 
 export default function StoreProvider({ children }) {
@@ -152,6 +148,11 @@ export default function StoreProvider({ children }) {
       },
       settings: ref.settings, nationalities: ref.nationalities, company: ref.company,
       referenceError, reloadReference,
+      /** Adopts the company returned by PATCH /company without reloading the rest of the reference data. */
+      setCompany: (company) => {
+        setRef((prev) => ({ ...prev, company }));
+        if (company?.name) save(COMPANY_NAME_KEY, company.name);
+      },
       hasSampleData, setHasSampleData,
     };
   }, [lang, user, session, sessionReady, sessionError, signedOut, restore, adopt, ref, referenceError, reloadReference, hasSampleData]);

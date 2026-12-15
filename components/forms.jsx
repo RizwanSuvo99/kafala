@@ -388,3 +388,39 @@ export function ExpenseForm({ mode = 'create', worker, expense, onClose, onSaved
     </Modal>
   );
 }
+
+const COMPANY_FIELDS = ['name', 'type', 'unifiedNumber'];
+const COMPANY_RULES = {
+  name: [(v) => v.length >= 2 && v.length <= 200, 'Enter the company name (2 to 200 characters).'],
+  type: [(v) => v.length >= 2 && v.length <= 100, 'Enter the company type (2 to 100 characters).'],
+  unifiedNumber: [(v) => /^7\d{9}$/.test(v), 'A Unified National Number has 10 digits and starts with 7.'],
+};
+
+/** PATCH /company with only the changed fields (same rules as the server's UpdateCompanyDto). */
+export function CompanyForm({ company, onClose, onSaved }) {
+  const { t, notify } = useStore();
+  const initial = Object.fromEntries(COMPANY_FIELDS.map((k) => [k, str(company?.[k])]));
+  const f = useForm(initial);
+  const check = (v) => Object.fromEntries(COMPANY_FIELDS
+    .filter((k) => v[k] !== initial[k] && !COMPANY_RULES[k][0](v[k].trim()))
+    .map((k) => [k, COMPANY_RULES[k][1]]));
+  const save = async (v) => {
+    const body = changedOnly(COMPANY_FIELDS, v, initial, (k, x) => x.trim());
+    if (Object.keys(body).length) {
+      const { data } = await api.patch('/company', body);
+      onSaved?.(data);
+      notify(t('Saved'));
+    }
+    onClose();
+  };
+  return (
+    <Modal title={t('Edit company details')} onClose={onClose}>
+      <form noValidate onSubmit={f.submit(check, save)} className="grid gap-4">
+        <Field label="Company name" error={f.error('name')}><input dir="ltr" maxLength={200} {...f.bind('name')} /></Field>
+        <Field label="Company type" error={f.error('type')}><input maxLength={100} {...f.bind('type')} /></Field>
+        <Field label="Unified National Number" error={f.error('unifiedNumber')}><input dir="ltr" inputMode="numeric" maxLength={10} {...f.bind('unifiedNumber')} /></Field>
+        <Footer onClose={onClose} pending={f.pending} />
+      </form>
+    </Modal>
+  );
+}

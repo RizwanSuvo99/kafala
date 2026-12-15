@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useStore } from './StoreProvider';
 import { Avatar, Button, Field, Modal, inputClass } from './ui';
 import { COMPANY } from '@/data/company';
@@ -8,27 +8,43 @@ import { paymentsOf, plan, planOf, MONTHLY } from '@/lib/finance';
 import { validateWorker, validatePayment, validateExpense } from '@/lib/validate';
 import { todayISO } from '@/lib/dates';
 
-function useForm(initial) {
+export function useForm(initial) {
   const [values, setValues] = useState(initial);
   const [errors, setErrors] = useState({});
-  const { t } = useStore();
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false);
+  const { t, notify } = useStore();
   const bind = (name) => ({ id: `f-${name}`, name, value: values[name] ?? '', 'aria-invalid': !!errors[name], className: inputClass,
     onChange: (e) => setValues((v) => ({ ...v, [name]: e.target.value })) });
   // Messages that include an amount are shown as written; the rest are translated.
   const error = (name) => errors[name] && t(errors[name]);
-  const submit = (validate, done) => (e) => {
+  const focusFirst = (names) => document.getElementById(`f-${names[0]}`)?.focus();
+  // Maps an ApiError onto the fields this form has; anything else (or a network failure) becomes a toast.
+  const setServerErrors = (err) => {
+    const known = Object.entries(err?.fields || {}).filter(([k]) => k in values);
+    if (err?.status !== 0 && known.length) {
+      setErrors(Object.fromEntries(known));
+      setTimeout(() => focusFirst(known.map(([k]) => k)), 0);
+    } else notify(t(err?.message || 'Something went wrong. Please try again.'));
+  };
+  const submit = (validate, done) => async (e) => {
     e.preventDefault();
+    if (busy.current) return;
     const found = validate(values);
     setErrors(found);
-    if (!Object.keys(found).length) done(values);
-    else document.getElementById(`f-${Object.keys(found)[0]}`)?.focus();
+    if (Object.keys(found).length) return focusFirst(Object.keys(found));
+    busy.current = true;
+    setPending(true);
+    try { await done(values); }
+    catch (err) { setServerErrors(err); }
+    finally { busy.current = false; setPending(false); }
   };
-  return { values, setValues, bind, error, submit };
+  return { values, setValues, bind, error, submit, pending, setServerErrors };
 }
 
-const Footer = ({ onClose }) => {
+export const Footer = ({ onClose, pending = false }) => {
   const { t } = useStore();
-  return <div className="mt-5 flex justify-end gap-2 sm:col-span-2"><Button onClick={onClose}>{t('Cancel')}</Button><Button type="submit" variant="primary">{t('Save')}</Button></div>;
+  return <div className="mt-5 flex justify-end gap-2 sm:col-span-2"><Button onClick={onClose}>{t('Cancel')}</Button><Button type="submit" variant="primary" disabled={pending}>{t(pending ? 'Saving…' : 'Save')}</Button></div>;
 };
 
 const blank = () => ({ name: '', nationality: 'BD', age: '', gender: 'Male', passport: '', iqama: '', iqamaExpiry: '', mobile: '+966', location: '', homeAddress: '',

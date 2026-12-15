@@ -157,3 +157,29 @@ export function MonthBlocks({ plan }) {
       <div className="h-full bg-brand-600" style={{ width: `${(s.covered / s.amount) * 100}%` }} /></div>)}
   </div>;
 }
+
+export const LoadingState = () => {
+  const { t } = useStore();
+  return <p className="py-20 text-center text-stone-500">{t('Loading records')}…</p>;
+};
+
+export function ErrorState({ error, onRetry }) {
+  const { t } = useStore();
+  return <div role="alert" className="py-16 text-center">
+    <p className="text-sm text-red-700">{t(error?.message || 'Something went wrong. Please try again.')}</p>
+    {onRetry && <Button className="mt-3" onClick={onRetry}>{t('Try again')}</Button>}
+  </div>;
+}
+
+/** Previous / Page x of y / Next for a list `meta`; renders nothing for a single page. */
+export function Pagination({ meta, onPage }) {
+  const { t, lang } = useStore();
+  const pages = Math.max(1, Math.ceil((meta?.total ?? 0) / (meta?.pageSize || 20)));
+  if (pages <= 1) return null;
+  const rtl = lang === 'ar';
+  return <nav aria-label={t('Pagination')} className="mt-4 flex items-center justify-center gap-3 text-sm">
+    <Button disabled={meta.page <= 1} onClick={() => onPage(meta.page - 1)}><span aria-hidden="true">{rtl ? '→' : '←'}</span> {t('Previous')}</Button>
+    <span className="tabular-nums text-stone-600">{t('Page {x} of {y}', { x: meta.page, y: pages })}</span>
+    <Button disabled={meta.page >= pages} onClick={() => onPage(meta.page + 1)}>{t('Next')} <span aria-hidden="true">{rtl ? '←' : '→'}</span></Button>
+  </nav>;
+}

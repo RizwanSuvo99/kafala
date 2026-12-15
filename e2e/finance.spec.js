@@ -44,6 +44,10 @@ test('double-clicking Save creates one payment', async ({ page }) => {
   await expect(dialog(page)).toHaveCount(0);
 
   await expect(page.locator('tr', { hasText: 'DOUBLE-CLICK-1' })).toHaveCount(1);
+  // Every POST that went out has been answered before the DB is counted (a late duplicate cannot slip in after).
+  expect(posts.length).toBeGreaterThanOrEqual(1);
+  const statuses = await Promise.all(posts.map(async (r) => (await r.response())?.status()));
+  expect(statuses.every((s) => s === 201 || s === 200), `statuses ${statuses}`).toBe(true);
   expect(await paymentCount('W04')).toBe(before + 1);
   await expect.poll(() => profileFigure(page, 'Remaining balance')).toBe(remaining - 2500);
   // Every request that did go out carried the same Idempotency-Key.

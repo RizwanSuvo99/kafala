@@ -58,9 +58,12 @@ export default defineConfig({
       stderr: 'pipe',
     },
     {
+      // Runs the dist/ that the 'api' server just built (Playwright starts web servers one after another, in this
+      // order). It does not rebuild: nest build empties dist/ (deleteOutDir) under the running :4100 process.
+      // check-dist.mjs fails clearly instead of starting a stale or missing build (e.g. if 'api' is reordered or reused).
       name: 'api-short-ttl',
       cwd: 'backend',
-      command: 'node dist/main.js',
+      command: 'node ../e2e/support/check-dist.mjs && node dist/main.js',
       url: 'http://localhost:4101/api/v1/health',
       env: backendEnv(4101, { JWT_ACCESS_TTL: '5s' }),
       reuseExistingServer: false,

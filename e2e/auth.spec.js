@@ -89,7 +89,10 @@ test('two tabs reloaded at the same time both stay logged in', async ({ context 
   await expect(two.getByRole('heading', { name: 'Financial Management', level: 1 })).toBeVisible();
   expect(new URL(one.url()).pathname).toBe('/workers');
   expect(new URL(two.url()).pathname).toBe('/finance');
-  expect(refreshes.length).toBeGreaterThan(0);
+  // One or two refresh requests, never more: the tabs take the Web Lock in turn, and a tab that waited may reuse the
+  // result the other tab broadcast (lib/api.js), so it sends no request of its own. Measured: 1 or 2 across runs.
+  expect(refreshes.length).toBeGreaterThanOrEqual(1);
+  expect(refreshes.length).toBeLessThanOrEqual(2);
   expect(refreshes.every((s) => s === 200), `refresh statuses ${refreshes}`).toBe(true);
 
   // Both tabs can still use the API afterwards (no hidden sign-out after the rotation).

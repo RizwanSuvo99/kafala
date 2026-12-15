@@ -22,9 +22,13 @@ Failure traces and screenshots go to `test-results/` (git-ignored).
 | Server | Port | Notes |
 |---|---|---|
 | NestJS (`npm run build && node dist/main.js`) | 4100 | `DATABASE_URL` = `kafala_e2e`, `ALLOW_SAMPLE_RESET=true`, `LOGIN_THROTTLE_LIMIT=1000`, `THROTTLE_LIMIT=10000` (production defaults unchanged), throwaway JWT secret |
-| NestJS, short TTL (`node dist/main.js`) | 4101 | Same, plus `JWT_ACCESS_TTL=5s`. Used only by the token-expiry test |
+| NestJS, short TTL (`node dist/main.js`) | 4101 | Same, plus `JWT_ACCESS_TTL=5s`. Used only by the token-expiry test. Runs the dist/ that the :4100 server just built; `e2e/support/check-dist.mjs` stops it with a clear message if dist/ is missing or older than backend/src |
 | `next dev -p 3100` | 3100 | `API_ORIGIN=http://localhost:4100` |
 
+- Prerequisites:
+  - Ports 3100, 4100 and 4101 must be free (`reuseExistingServer: false`).
+  - No other `next dev` may be running from this project directory: Next 16 locks the shared `.next/` directory, so only one `next dev` can run per project.
+- Both e2e backends run with cwd `backend/`, so Nest's ConfigModule also loads `backend/.env`. Every key the config sets above wins. Keys it does not set (e.g. `SMTP_URL`, `SWAGGER`, `TRUST_PROXY`, `SEED_*`) come from `backend/.env` if present there.
 - The `kafala_e2e` URL comes from `E2E_DATABASE_URL`, or from `TEST_DATABASE_URL` in `backend/.env` with the database name swapped. Anything other than `kafala_e2e` is refused.
 - `e2e/global-setup.js` runs `prisma migrate deploy` and `e2e/support/seed-e2e.ts`. The seed uses the guarded `resetDb()` from `backend/test/helpers/db.ts`, then `seedReference`, `seedSample`, and one user per role (`*@e2e.test`, fake test passwords in `e2e/support/users.js`, no forced change), plus `firstlogin@e2e.test`, who must change the password.
 - Every spec file reseeds in `beforeAll`. Specs run one at a time (`workers: 1`).
@@ -37,7 +41,7 @@ Failure traces and screenshots go to `test-results/` (git-ignored).
 | auth | login → dashboard; wrong password message; `firstlogin` forced to change the password; logout → `/login`; reload keeps the session; reload immediately after login keeps the session (5 iterations, refresh 200 each); two tabs reloaded at once both stay signed in (RF1); expired access token refreshed transparently mid-form: `POST /payments 401` → `/auth/refresh 200` → `POST /payments 201`, typed values saved, exactly one payment (RF5) |
 | roles | viewer sees no action buttons on `/workers`, `/finance`, `/worker/W01`; HR adds a worker (amount read-only); Finance records a payment, no "Edit worker"; viewer token `POST /api/v1/payments` → 403 |
 | workers | search `2000000003` → W03; pagination to page 2; add → `/worker/W21`; duplicate Iqama field error (409, focused, values kept); archive then restore as Admin |
-| finance | 6000 on W03: remaining −6000, dashboard "Company-paid to date" +6000; double-click Save → one payment, one Idempotency-Key (RF2); void with reason restores the balance; edit a payment's amount |
+| finance | 6000 on W03: remaining −6000, dashboard "Company-paid to date" +6000 (that note on the first KPI card is the dashboard's "Paid" figure: all non-voided payments); double-click Save → one payment, one Idempotency-Key (RF2); void with reason restores the balance; edit a payment's amount |
 | expenses | HR adds (worker picker) → Finance edits to Paid → Finance deletes (soft delete checked in the DB) |
 | dashboard | date range changes "Paid in period" (84,000 for 1–10 Dec, 66,000 for Nov); Iqama alerts list W14 first |
 | reports | Excel `workforce-report-<date>.xlsx` (zip) and PDF `workers-<date>.pdf` (`%PDF`), non-zero size |
@@ -51,6 +55,7 @@ Failure traces and screenshots go to `test-results/` (git-ignored).
 | 1 | full suite | 30 passed (1.7 min) |
 | 2 | full suite | 30 passed (1.8 min) |
 | 3 | auth + finance + roles, `--repeat-each=3` | 48 passed (2.6 min) |
-| 4 | full suite (HTML report kept) | 30 passed (1.8 min) |
+| 4 | full suite | 30 passed (1.8 min) |
+| 5 | full suite after the review tightening (HTML report kept) | 30 passed (1.8 min) |
 
 No flaky tests were seen in these runs.

@@ -1,10 +1,13 @@
 import { BadRequestException, VersioningType, ValidationPipe, type INestApplication, type ValidationError } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import express from 'express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { validateEnv, type Env } from './config/env.js';
+
+export const PHOTO_MAX_BYTES = 150 * 1024;
 
 function firstMessages(errors: ValidationError[], prefix = ''): Record<string, string> {
   const fields: Record<string, string> = {};
@@ -32,6 +35,24 @@ export function configureApp(app: INestApplication): void {
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
   app.use(helmet());
   app.use(cookieParser());
+  // Photo upload: raw image bytes, 150 KB max, on this route only. Errors are rendered as the API envelope
+  // here because body-parser failures happen before Nest's exception filter.
+  const rawImage = express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: PHOTO_MAX_BYTES });
+  app.use('/api/v1/workers/:idOrCode/photo', (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (req.method !== 'PUT') return next();
+    rawImage(req, res, (err?: unknown) => {
+      if (!err) return next();
+      const tooLarge = (err as { type?: string }).type === 'entity.too.large';
+      const status = tooLarge ? 413 : 400;
+      res.status(status).json({
+        error: {
+          status,
+          code: tooLarge ? 'PAYLOAD_TOO_LARGE' : 'BAD_REQUEST',
+          message: tooLarge ? 'The photo is too large.' : 'Upload a JPEG, PNG or WebP image.',
+        },
+      });
+    });
+  });
   app.enableCors({
     origin: config
       .get('CORS_ORIGINS', { infer: true })

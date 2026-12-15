@@ -114,7 +114,7 @@ export class WorkersService {
   }
 
   /** Resolves a uuid or W-code; archived workers are visible to admins only. */
-  private async resolve(db: Tx | PrismaService, key: string, user?: AuthUser) {
+  async resolve(db: Tx | PrismaService, key: string, user?: AuthUser) {
     const w = await db.worker.findUnique({
       where: UUID.test(key) ? { id: key.toLowerCase() } : { code: key.toUpperCase() },
       select: { id: true, archivedAt: true },

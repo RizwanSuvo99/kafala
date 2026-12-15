@@ -1,14 +1,16 @@
 import { NotFoundException } from '@nestjs/common';
 import { seedReference, seedSample } from '../prisma/seed.js';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
+import { SettingsService } from '../src/settings/settings.service.js';
 import { PlanService } from '../src/finance/plan.service.js';
 import { createTestPrisma, resetDb } from './helpers/db.js';
 
 describe('PlanService', () => {
   let prisma: PrismaClient;
-  const svc = new PlanService();
+  let svc: PlanService;
   beforeAll(() => {
     prisma = createTestPrisma();
+    svc = new PlanService(new SettingsService(prisma as never, { get: () => undefined } as never));
   });
   afterAll(async () => {
     await prisma.$disconnect();

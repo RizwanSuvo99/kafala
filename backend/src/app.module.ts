@@ -13,6 +13,9 @@ import { AuthModule } from './auth/auth.module.js';
 import { RolesModule } from './roles/roles.module.js';
 import { AuditModule } from './audit/audit.module.js';
 import { UsersModule } from './users/users.module.js';
+import { CompanyModule } from './company/company.module.js';
+import { SettingsModule } from './settings/settings.module.js';
+import { NationalitiesModule } from './nationalities/nationalities.module.js';
 
 @Module({
   imports: [
@@ -41,6 +44,9 @@ import { UsersModule } from './users/users.module.js';
     RolesModule,
     AuditModule,
     UsersModule,
+    SettingsModule,
+    CompanyModule,
+    NationalitiesModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

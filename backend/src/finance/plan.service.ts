@@ -1,5 +1,6 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/client.js';
+import { SettingsService } from '../settings/settings.service.js';
 import { computePlan, type Plan } from './plan.js';
 
 /** A transaction client, or PrismaService (which is assignable to it). */
@@ -7,10 +8,10 @@ export type Db = Prisma.TransactionClient;
 
 @Injectable()
 export class PlanService {
+  constructor(@Inject(SettingsService) private readonly settings: SettingsService) {}
+
   private async installment(db: Db): Promise<number> {
-    const s = await db.appSettings.findUnique({ where: { id: 1 } });
-    if (!s) throw new Error('app_settings row 1 is missing');
-    return s.installmentAmount.toNumber();
+    return (await this.settings.get(db)).installmentAmount;
   }
 
   async forWorker(db: Db, workerId: string): Promise<Plan> {

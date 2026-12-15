@@ -23,6 +23,7 @@ export default function Profile() {
   const { t, lang, money, notify, can, company, settings, nationalities } = useStore();
   const [dialog, setDialog] = useState(null);
   const [listKey, setListKey] = useState(0);
+  const [preparing, setPreparing] = useState(false);
   const path = `/workers/${encodeURIComponent(id)}`;
   const { data: w, error, loading, reload } = useApi(path);
   const activity = useApi(w ? `${path}/activity` : null);
@@ -65,7 +66,7 @@ export default function Profile() {
       </div>
       <div className="flex flex-wrap gap-2">
         {allowed(PERMS.WORKERS_UPDATE) && <Button onClick={() => setDialog('edit')}>{t('Edit worker')}</Button>}
-        {can(PERMS.REPORTS_EXPORT) && <Button onClick={() => exportProfilePdf(w, { company }).catch(() => notify(t('Export failed. Please try again.')))}>{t('Profile PDF')}</Button>}
+        {can(PERMS.REPORTS_EXPORT) && <Button disabled={preparing} onClick={() => { setPreparing(true); exportProfilePdf(w, { company }).catch(() => notify(t('Export failed. Please try again.'))).finally(() => setPreparing(false)); }}>{preparing ? t('Preparing…') : t('Profile PDF')}</Button>}
         {allowed(PERMS.WORKERS_ARCHIVE) && <Button variant="danger" onClick={() => setDialog('archive')}>{t('Archive worker')}</Button>}
       </div>
     </header>

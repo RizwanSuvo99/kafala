@@ -183,3 +183,12 @@ export function Pagination({ meta, onPage }) {
     <Button disabled={meta.page >= pages} onClick={() => onPage(meta.page + 1)}>{t('Next')} <span aria-hidden="true">{rtl ? '←' : '→'}</span></Button>
   </nav>;
 }
+
+/** A page the signed-in user's role may not open: no data is requested, only this message is shown. */
+export function NoPermission({ title }) {
+  const { t } = useStore();
+  return <>
+    <PageHeader title={t(title)} />
+    <Card><p role="alert" className="text-sm text-stone-600">{t('You do not have permission to do this.')}</p></Card>
+  </>;
+}

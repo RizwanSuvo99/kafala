@@ -8,6 +8,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { validateEnv, type Env } from './config/env.js';
 
 export const PHOTO_MAX_BYTES = 150 * 1024;
+export const IMPORT_MAX_BYTES = 20 * 1024 * 1024;
 
 function firstMessages(errors: ValidationError[], prefix = ''): Record<string, string> {
   const fields: Record<string, string> = {};
@@ -49,6 +50,24 @@ export function configureApp(app: INestApplication): void {
           status,
           code: tooLarge ? 'PAYLOAD_TOO_LARGE' : 'BAD_REQUEST',
           message: tooLarge ? 'The photo is too large.' : 'Upload a JPEG, PNG or WebP image.',
+        },
+      });
+    });
+  });
+  // Backup import: JSON up to 20 MB (photos inline), on this route only; everywhere else Nest's default
+  // JSON limit applies. Registered before Nest's own parser, which then skips the already-parsed body.
+  const importJson = express.json({ limit: IMPORT_MAX_BYTES });
+  app.use('/api/v1/admin/import', (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (req.method !== 'POST') return next();
+    importJson(req, res, (err?: unknown) => {
+      if (!err) return next();
+      const tooLarge = (err as { type?: string }).type === 'entity.too.large';
+      const status = tooLarge ? 413 : 400;
+      res.status(status).json({
+        error: {
+          status,
+          code: tooLarge ? 'PAYLOAD_TOO_LARGE' : 'BAD_REQUEST',
+          message: tooLarge ? 'The file is too large.' : 'This is not a supported backup file.',
         },
       });
     });

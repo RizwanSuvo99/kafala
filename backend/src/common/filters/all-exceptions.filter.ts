@@ -30,6 +30,8 @@ interface ErrorBody {
   code?: string;
   message: string;
   fields?: Record<string, string>;
+  /** Per-record problems (POST /admin/import: `[{ path, message }]`). */
+  problems?: unknown[];
 }
 
 function isPrismaKnownError(e: unknown): e is { code: string; meta?: unknown } {
@@ -121,6 +123,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
         code: body.code ?? CODES[body.status] ?? 'ERROR',
         message: body.message,
         ...(body.fields ? { fields: body.fields } : {}),
+        ...(body.problems ? { problems: body.problems } : {}),
       },
     });
   }
@@ -132,6 +135,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       let message = exception.message;
       let fields: Record<string, string> | undefined;
       let code: string | undefined;
+      let problems: unknown[] | undefined;
       if (typeof response === 'object' && response !== null) {
         const r = response as Record<string, unknown>;
         if (typeof r.message === 'string') message = r.message;
@@ -140,9 +144,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
         if (r.fields && typeof r.fields === 'object')
           fields = r.fields as Record<string, string>;
         if (typeof r.code === 'string') code = r.code;
+        if (Array.isArray(r.problems)) problems = r.problems;
       }
       if (status >= 500) this.logger.error(message, exception.stack);
-      return { status, code, message, fields };
+      return { status, code, message, fields, problems };
     }
 
     if (isUniqueViolation(exception)) {

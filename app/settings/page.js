@@ -9,6 +9,8 @@ import { PERMS } from '@/lib/permissions';
 import { useApi } from '@/lib/useApi';
 
 const NOT_EMPTY = 'Import is only possible while the database is empty.';
+/** Same as IMPORT_MAX_BYTES in backend/src/app.setup.ts (the JSON body limit of POST /admin/import). */
+const IMPORT_MAX_BYTES = 20 * 1024 * 1024;
 const counts = (t, msg, c) => t(msg, { w: c.workers, p: c.payments, e: c.expenses });
 
 export default function Settings() {
@@ -56,6 +58,7 @@ function BackupCard() {
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
+    if (file.size > IMPORT_MAX_BYTES) return notify(t('The backup file is too large (maximum 20 MB).'));
     let data;
     try { data = JSON.parse(await file.text()); } catch { data = null; }
     if (!data || typeof data !== 'object' || Array.isArray(data)) return notify(t('That file is not a valid backup.'));
@@ -69,7 +72,7 @@ function BackupCard() {
     });
   };
   const reset = () => setConfirm({
-    title: 'Reset all data?', message: 'All workers, payments and expenses will be deleted and replaced by the sample data. Users and the audit log are kept.', action: 'Reset',
+    title: 'Reset all data?', message: 'All workers, photos, payments and expenses will be deleted and replaced by the sample data. Users and the audit log are kept.', action: 'Reset',
     run: run('reset', async () => {
       const { data: c } = await api.post('/admin/sample-reset');
       notify(counts(t, 'Sample data loaded: {w} workers, {p} payments, {e} expenses.', c));

@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 const saved = vi.hoisted(() => ({ saveFile: null }));
 vi.mock('@/lib/save', () => ({ saveFile: (...a) => saved.saveFile(...a) }));
 
-const { default: StoreProvider } = await import('@/components/StoreProvider');
+const { default: StoreProvider, useStore } = await import('@/components/StoreProvider');
 const { default: Settings } = await import('@/app/settings/page');
 const { clearSession } = await import('@/lib/api');
 
@@ -42,8 +42,10 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); clearSession(); vi.unstubAllGlobals(); });
 
+// Renders only once the store holds GET /settings, so "hidden" assertions run after settings have loaded.
+const SettingsLoaded = () => (useStore().settings ? <p>settings-loaded</p> : null);
 const renderPage = async () => {
-  render(<StoreProvider><Settings /></StoreProvider>);
+  render(<StoreProvider><Settings /><SettingsLoaded /></StoreProvider>);
   await screen.findByRole('heading', { name: 'Settings' });
 };
 const chooseFile = (content) => {
@@ -134,11 +136,24 @@ describe('Settings page', () => {
     expect(calls().some((c) => c.includes('/admin/import'))).toBe(false);
   });
 
+  it('refuses a file over the 20 MB import limit without reading or sending it', async () => {
+    await renderPage();
+    await waitFor(() => expect(document.querySelector('input[type="file"]').disabled).toBe(false));
+    const file = new File(['{}'], 'big.json', { type: 'application/json' });
+    Object.defineProperty(file, 'size', { value: 20 * 1024 * 1024 + 1 });
+    const read = vi.spyOn(file, 'text');
+    fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [file] } });
+    await screen.findByText('The backup file is too large (maximum 20 MB).');
+    expect(read).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls().some((c) => c.includes('/admin/import'))).toBe(false);
+  });
+
   it('hides Reset to sample data unless sampleResetEnabled', async () => {
     env.sampleResetEnabled = false;
     await renderPage();
     await screen.findByRole('heading', { name: 'Backup and import' });
-    await waitFor(() => expect(calls()).toContain('GET /settings'));
+    await screen.findByText('settings-loaded');
     expect(screen.queryByRole('button', { name: 'Reset to sample data' })).toBeNull();
   });
 
@@ -148,7 +163,7 @@ describe('Settings page', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Reset to sample data' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Reset all data?')).toBeTruthy();
-    expect(within(dialog).getByText('All workers, payments and expenses will be deleted and replaced by the sample data. Users and the audit log are kept.')).toBeTruthy();
+    expect(within(dialog).getByText('All workers, photos, payments and expenses will be deleted and replaced by the sample data. Users and the audit log are kept.')).toBeTruthy();
     expect(calls().some((c) => c.includes('/admin/sample-reset'))).toBe(false);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(calls().some((c) => c.includes('/admin/sample-reset'))).toBe(false);

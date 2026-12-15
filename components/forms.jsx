@@ -1,5 +1,5 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from './StoreProvider';
 import { Avatar, Button, Field, Modal, inputClass } from './ui';
 import { COMPANY } from '@/data/company';
@@ -13,6 +13,9 @@ export function useForm(initial) {
   const [errors, setErrors] = useState({});
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
+  const mounted = useRef(true);
+  const focusTimer = useRef(null);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; clearTimeout(focusTimer.current); }; }, []);
   const { t, notify } = useStore();
   const bind = (name) => ({ id: `f-${name}`, name, value: values[name] ?? '', 'aria-invalid': !!errors[name], className: inputClass,
     onChange: (e) => setValues((v) => ({ ...v, [name]: e.target.value })) });
@@ -21,11 +24,15 @@ export function useForm(initial) {
   const focusFirst = (names) => document.getElementById(`f-${names[0]}`)?.focus();
   // Maps an ApiError onto the fields this form has; anything else (or a network failure) becomes a toast.
   const setServerErrors = (err) => {
+    const all = Object.keys(err?.fields || {});
     const known = Object.entries(err?.fields || {}).filter(([k]) => k in values);
-    if (err?.status !== 0 && known.length) {
+    const mapped = err?.status !== 0 && known.length > 0;
+    if (mapped) {
       setErrors(Object.fromEntries(known));
-      setTimeout(() => focusFirst(known.map(([k]) => k)), 0);
-    } else notify(t(err?.message || 'Something went wrong. Please try again.'));
+      clearTimeout(focusTimer.current);
+      focusTimer.current = setTimeout(() => focusFirst(known.map(([k]) => k)), 0);
+    }
+    if (!mapped || known.length < all.length) notify(t(err?.message || 'Something went wrong. Please try again.'));
   };
   const submit = (validate, done) => async (e) => {
     e.preventDefault();
@@ -37,7 +44,7 @@ export function useForm(initial) {
     setPending(true);
     try { await done(values); }
     catch (err) { setServerErrors(err); }
-    finally { busy.current = false; setPending(false); }
+    finally { busy.current = false; if (mounted.current) setPending(false); }
   };
   return { values, setValues, bind, error, submit, pending, setServerErrors };
 }

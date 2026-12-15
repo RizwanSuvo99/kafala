@@ -81,6 +81,34 @@ describe('useForm submit', () => {
     await waitFor(() => expect(store.notify).toHaveBeenCalledWith(net.message));
   });
 
+  it('maps known fields inline and also toasts when some fields are unknown', async () => {
+    const err = new ApiError({ status: 422, code: 'VALIDATION', message: 'Please correct the highlighted fields.', fields: { iqama: IQAMA, bogus: 'x' } });
+    render(<Demo asyncDone={() => Promise.reject(err)} />);
+    fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form'));
+    expect(await screen.findByText(IQAMA)).toBeTruthy();
+    await waitFor(() => expect(store.notify).toHaveBeenCalledWith('Please correct the highlighted fields.'));
+  });
+
+  it('does not toast when every field is known', async () => {
+    store.notify = vi.fn();
+    const err = new ApiError({ status: 409, code: 'CONFLICT', message: IQAMA, fields: { iqama: IQAMA } });
+    render(<Demo asyncDone={() => Promise.reject(err)} />);
+    fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form'));
+    await screen.findByText(IQAMA);
+    expect(store.notify).not.toHaveBeenCalled();
+  });
+
+  it('does not set state after unmount', async () => {
+    const d = deferred();
+    const spy = vi.spyOn(console, 'error');
+    const { unmount } = render(<Demo asyncDone={() => d.promise} />);
+    fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form'));
+    unmount();
+    d.resolve();
+    await Promise.resolve();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
   it('does not call asyncDone when validation fails; sync callers still work', () => {
     const done = vi.fn();
     render(<Demo asyncDone={done} validate={() => ({ name: 'Enter the worker name.' })} />);

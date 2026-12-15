@@ -143,7 +143,8 @@ function UsersView() {
               <td className="py-1.5"><div className="flex gap-2">
                 {!self && <Button disabled={busy != null} onClick={() => setDialog({ type: 'role', user: u })}>{t('Edit role')}</Button>}
                 {!self && <Button variant={active ? 'danger' : 'secondary'} disabled={busy != null} onClick={() => setDialog({ type: 'status', user: u })}>{t(active ? 'Disable' : 'Enable')}</Button>}
-                {active && <Button disabled={busy != null} onClick={() => resetLink(u)}>{t('Reset link')}</Button>}
+                {/* Not for yourself: it would bypass the current-password check on /account and sign you out everywhere. */}
+                {active && !self && <Button disabled={busy != null} onClick={() => resetLink(u)}>{t('Reset link')}</Button>}
               </div></td>
             </tr>;
           })}</tbody>

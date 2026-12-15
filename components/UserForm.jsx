@@ -19,7 +19,8 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** Role keys in display order: from GET /roles when loaded, otherwise the four known roles. */
 export const roleKeys = (roles) => (Array.isArray(roles) && roles.length ? roles.map((r) => r.key) : Object.keys(ROLE_LABELS));
 
-export function validateUser(v, { create }) {
+/** `roles`: the GET /roles list; the role must be one of its keys (the four known roles until it loads). */
+export function validateUser(v, { create, roles }) {
   const e = {};
   if (create) {
     const email = v.email.trim();
@@ -27,7 +28,7 @@ export function validateUser(v, { create }) {
     const name = v.fullName.trim();
     if (!name || name.length > 120) e.fullName = NAME_MESSAGE;
   }
-  if (!Object.hasOwn(ROLE_LABELS, v.role)) e.role = ROLE_MESSAGE;
+  if (!roleKeys(roles).includes(v.role)) e.role = ROLE_MESSAGE;
   return e;
 }
 
@@ -49,12 +50,13 @@ export function UserForm({ user, roles, onClose, onCreated, onSaved }) {
       return;
     }
     const path = userPath(user.id);
-    if (v.role !== user.role && path) onSaved?.((await api.patch(path, { role: v.role })).data);
+    if (!path) throw new Error('Something went wrong. Please try again.'); // shown as a toast by useForm
+    if (v.role !== user.role) onSaved?.((await api.patch(path, { role: v.role })).data);
     onClose();
   };
 
   return <Modal title={t(create ? 'Add user' : 'Edit role')} onClose={onClose}>
-    <form noValidate onSubmit={f.submit((v) => validateUser(v, { create }), save)} className="grid gap-3">
+    <form noValidate onSubmit={f.submit((v) => validateUser(v, { create, roles }), save)} className="grid gap-3">
       {create ? <>
         <Field label="Email" error={f.error('email')}><input type="email" dir="ltr" autoComplete="off" {...f.bind('email')} /></Field>
         <Field label="Full name" error={f.error('fullName')}><input autoComplete="off" {...f.bind('fullName')} /></Field>

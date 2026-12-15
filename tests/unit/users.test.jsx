@@ -46,6 +46,7 @@ vi.mock('@/lib/api', async (orig) => {
 
 const { ApiError } = await import('@/lib/api');
 const { default: Users } = await import('@/app/users/page');
+const { UserForm, validateUser } = await import('@/components/UserForm');
 
 const user = (id, fullName, email, role, status = 'ACTIVE', lastLoginAt = null) => ({
   id, fullName, email, role, status, language: 'en', mustChangePassword: false, lastLoginAt, createdAt: '2026-12-01T08:00:00.000Z',
@@ -177,7 +178,34 @@ describe('users page', () => {
     const row = (await screen.findByText('me@example.com')).closest('tr');
     expect(within(row).queryByRole('button', { name: 'Disable' })).toBeNull();
     expect(within(row).queryByRole('button', { name: 'Edit role' })).toBeNull();
+    // A reset link for yourself would skip the current-password check on /account and sign you out everywhere.
+    expect(within(row).queryByRole('button', { name: 'Reset link' })).toBeNull();
+    expect(within(rowOf('other@example.com')).getByRole('button', { name: 'Reset link' })).toBeTruthy();
     expect(within(rowOf('other@example.com')).getByRole('button', { name: 'Disable' })).toBeTruthy();
+  });
+
+  it('the Disabled badge has its own tone', async () => {
+    render(<Users />);
+    const row = (await screen.findByText('hana@example.com')).closest('tr');
+    expect(within(row).getByText('Disabled').className).toContain('bg-red-50');
+  });
+
+  it('validateUser checks the role against the keys from GET /roles', () => {
+    const roles = [{ key: 'admin' }, { key: 'viewer' }];
+    expect(validateUser({ role: 'finance' }, { create: false, roles }).role).toBe('Choose a role.');
+    expect(validateUser({ role: 'viewer' }, { create: false, roles }).role).toBeUndefined();
+    expect(validateUser({ role: 'toString' }, { create: false, roles }).role).toBe('Choose a role.');
+  });
+
+  it('a user id that is not a UUID shows the generic error instead of closing silently', async () => {
+    const onClose = vi.fn();
+    render(<UserForm user={{ ...USERS[1], id: '../admin/backup' }} roles={ROLES} onClose={onClose} />);
+    const form = screen.getByRole('dialog');
+    fireEvent.change(within(form).getByLabelText('Role'), { target: { value: 'viewer' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(store.notify).toHaveBeenCalledWith('Something went wrong. Please try again.'));
+    expect(calls.api.patch).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('role filter and debounced search go to the request', async () => {

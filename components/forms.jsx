@@ -290,8 +290,9 @@ function PaymentFields({ edit, idempotencyKey, installment, worker, payment, onC
 /**
  * Searchable worker select: typing queries /workers?q= (10 per page, 300 ms debounce). Arrow keys move through the
  * results, Enter picks one, Escape closes the list. `onChange(id)` gets '' while nothing is picked.
+ * `label` is the display text of a `value` set from outside (e.g. the URL); `clearable` adds a Clear button.
  */
-function WorkerPicker({ id, value, onChange, invalid }) {
+export function WorkerPicker({ id, value, onChange, invalid, label: valueLabel, clearable }) {
   const { t } = useStore();
   const [text, setText] = useState('');
   const [q, setQ] = useState('');
@@ -303,6 +304,10 @@ function WorkerPicker({ id, value, onChange, invalid }) {
     const timer = setTimeout(() => setQ(text.trim()), 300);
     return () => clearTimeout(timer);
   }, [text]);
+  useEffect(() => {
+    if (value && valueLabel && pickedText.current !== valueLabel) { pickedText.current = valueLabel; setText(valueLabel); }
+    else if (!value && pickedText.current !== null && text === pickedText.current) { pickedText.current = null; setText(''); setQ(''); }
+  }, [value, valueLabel]); // eslint-disable-line react-hooks/exhaustive-deps
   const { data, loading } = useApi(open ? '/workers' : null, { q, pageSize: 10, sort: 'code' });
   const list = open ? data ?? [] : [];
   const listId = `${id}-list`;
@@ -329,6 +334,8 @@ function WorkerPicker({ id, value, onChange, invalid }) {
       aria-label={t('Worker')} className={inputClass} value={text} placeholder={t('Search by name or ID')}
       onChange={(e) => { setText(e.target.value); setOpen(true); setActive(-1); if (value) onChange(''); }}
       onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKeyDown} />
+    {clearable && (value || text) && <button type="button" aria-label={t('Clear')} className="absolute end-2 top-1/2 -translate-y-1/2 px-1 text-stone-500 hover:text-stone-900"
+      onMouseDown={(e) => e.preventDefault()} onClick={() => { pickedText.current = null; setText(''); setQ(''); setOpen(false); onChange(''); }}>×</button>}
     {open && <ul id={listId} role="listbox" aria-label={t('Worker')} className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-md border border-stone-200 bg-white py-1 text-sm shadow-lg">
       {list.map((w, i) => <li key={w.id} id={`${listId}-${w.id}`} role="option" aria-selected={i === active}
         className={`cursor-pointer px-3 py-1.5 font-normal ${i === active ? 'bg-brand-50' : ''}`}

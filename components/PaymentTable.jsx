@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from './StoreProvider';
 import { Badge, Button, ErrorState, Field, LoadingState, Modal, Pagination } from './ui';
 import { PaymentForm, useForm } from './forms';
@@ -13,19 +13,26 @@ const PAGE_SIZE = 20;
 /**
  * Payments for `query` ({workerId?, method?, from?, to?}), newest first, loaded from /payments with pagination.
  * Row actions: Edit (payments:update) and Void with a reason (payments:void); `readOnly` hides both.
+ * "Show voided" is the table's own checkbox unless the parent controls it with `includeVoided` + `onIncludeVoidedChange`.
+ * `onMeta(meta)` reports each loaded page's meta (e.g. `totalAmount`) so the parent needs no second request; `paused`
+ * skips loading while the query is not valid (the last rows stay on screen).
  * `reloadKey` changes make the table reload; `onChanged` runs after an edit or void (the table has already reloaded
  * itself, so the parent should not bump `reloadKey` for it).
  */
-export default function PaymentTable({ query = {}, worker, showWorker, readOnly, reloadKey, onChanged }) {
+export default function PaymentTable({ query = {}, worker, showWorker, readOnly, reloadKey, onChanged, includeVoided, onIncludeVoidedChange, onMeta, paused }) {
   const { t, money, can } = useStore();
-  const [showVoided, setShowVoided] = useState(false);
+  const [ownVoided, setOwnVoided] = useState(false);
+  const controlled = onIncludeVoidedChange != null;
+  const showVoided = controlled ? !!includeVoided : ownVoided;
+  const setShowVoided = controlled ? onIncludeVoidedChange : setOwnVoided;
   const [page, setPage] = usePage(JSON.stringify([query, showVoided]));
   const [editing, setEditing] = useState(null);
   const [voiding, setVoiding] = useState(null);
-  const { data, meta, error, loading, reload } = useApi('/payments', {
+  const { data, meta, error, loading, reload } = useApi(paused ? null : '/payments', {
     ...query, includeVoided: showVoided ? 'true' : undefined, page, pageSize: PAGE_SIZE,
   });
   useOnChange(reloadKey, reload);
+  useEffect(() => { if (meta) onMeta?.(meta); }, [meta]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const canEdit = !readOnly && can(PERMS.PAYMENTS_UPDATE);
   const canVoid = !readOnly && can(PERMS.PAYMENTS_VOID);

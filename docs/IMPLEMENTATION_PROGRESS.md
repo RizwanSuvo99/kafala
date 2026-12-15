@@ -15,7 +15,7 @@
 | 11 | Company, settings, nationalities | done | `GET /company`, `PATCH /company` (`company:update`, audited `company.update` with diff, trims, `unifiedNumber` `^7\d{9}$`), `GET /settings` (`installmentAmount` as number, `sampleResetEnabled` = not production and ALLOW_SAMPLE_RESET), `GET /nationalities` (ordered); `SettingsModule` is @Global, PlanService now uses `SettingsService.get(tx)`. `cd backend && npm test`: 64 passed; `npm run test:e2e`: 10 new reference tests (all roles GET, 403 non-admin PATCH, audit, 400 fields, ordering); RED first (404s); lint + tsc clean |
 | 12 | Workers | done | `cd backend && npm run test:e2e`: 115 e2e pass across 11 files (incl. 16 new in workers.e2e-spec: pagination 20/4 pages, search, filters, iqamaStatus in SQL, remaining sort, validation messages, 403/409 field errors, code never reused, verified→entered, archive/restore + conflict, viewer 403, audit rows, activity); RED first (16 failed, 404); `npm test` 64 pass; lint + tsc clean. Archived view needs `workers:restore` |
 | 13 | Worker photos | done | `npm run test` 66 passed (13 files, incl. sniffImage unit); `npm run test:e2e` 125 passed incl. photos.e2e-spec (7 tests); lint clean |
-| 14 | Update Kafala amount | pending | |
+| 14 | Update Kafala amount | done | `PATCH /workers/:id/amount` (`workers:update-amount`): FOR UPDATE, 400 `fields.amount` 'Amount cannot be lower than the SAR <paid> already paid.' (shared `belowPaid` helper with PATCH), 409 archived, unchanged = 200 no audit, audits `worker.amount`. `cd backend && npm run test:e2e`: 131 passed (6 new amount tests); `npm test` 66 passed; lint + tsc clean; RED first (6 failed, 404) |
 | 15 | Payments | pending | |
 | 16 | Expenses | pending | |
 | 17 | Dashboard aggregates | pending | |

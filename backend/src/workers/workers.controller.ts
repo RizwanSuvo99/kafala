@@ -6,6 +6,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { RequirePermissions } from '../common/decorators/require-permissions.decorator.js';
 import { ok, paginated } from '../common/envelope.js';
 import { CreateWorkerDto } from './dto/create-worker.dto.js';
+import { UpdateAmountDto } from './dto/update-amount.dto.js';
 import { UpdateWorkerDto } from './dto/update-worker.dto.js';
 import { WorkerQueryDto } from './dto/worker-query.dto.js';
 import { WorkersService } from './workers.service.js';
@@ -45,6 +46,12 @@ export class WorkersController {
   @RequirePermissions('workers:update')
   async update(@CurrentUser() me: AuthUser, @Param('idOrCode') key: string, @Body() dto: UpdateWorkerDto, @Req() req: Request) {
     return ok(await this.workers.update(me, key, dto, req.ip ?? null));
+  }
+
+  @Patch(':idOrCode/amount')
+  @RequirePermissions('workers:update-amount')
+  async updateAmount(@CurrentUser() me: AuthUser, @Param('idOrCode') key: string, @Body() dto: UpdateAmountDto, @Req() req: Request) {
+    return ok(await this.workers.updateAmount(me, key, dto, req.ip ?? null));
   }
 
   @Post(':idOrCode/archive')

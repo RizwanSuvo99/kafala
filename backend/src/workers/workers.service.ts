@@ -20,6 +20,7 @@ import { PlanService } from '../finance/plan.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { SettingsService } from '../settings/settings.service.js';
 import type { CreateWorkerDto } from './dto/create-worker.dto.js';
+import type { UpdateAmountDto } from './dto/update-amount.dto.js';
 import type { UpdateWorkerDto } from './dto/update-worker.dto.js';
 import type { WorkerQueryDto } from './dto/worker-query.dto.js';
 import { TRACKED_FIELDS, toWorkerDto, toWorkerFields, type WorkerRow, ymd } from './worker.mapper.js';
@@ -261,6 +262,38 @@ export class WorkersService {
     await tx.$queryRaw`SELECT id FROM workers WHERE id = ${id}::uuid FOR UPDATE`;
   }
 
+  /** The 'already paid' message when `amount` is below the non-voided paid total, else null. */
+  private async belowPaid(tx: Tx, id: string, amount: number): Promise<string | null> {
+    const agg = await tx.payment.aggregate({ where: { workerId: id, voidedAt: null }, _sum: { amount: true } });
+    const paid = agg._sum.amount?.toNumber() ?? 0;
+    return amount < paid ? `Amount cannot be lower than the SAR ${paid} already paid.` : null;
+  }
+
+  async updateAmount(me: AuthUser, key: string, dto: UpdateAmountDto, ip: string | null) {
+    const amount = Number(dto.amount);
+    return this.prisma.tx(async (tx) => {
+      const { id } = await this.resolve(tx, key, me);
+      await this.lock(tx, id);
+      const current = await tx.worker.findUniqueOrThrow({ where: { id } });
+      if (current.archivedAt) throw new ConflictException('Restore this worker before editing.');
+      const from = current.amount.toNumber();
+      if (amount === from) return this.load(tx, id);
+      const low = await this.belowPaid(tx, id, amount);
+      if (low) throw this.fieldError('Please correct the highlighted fields.', { amount: low });
+      await tx.worker.update({ where: { id }, data: { amount: new Prisma.Decimal(amount), updatedById: me.id } });
+      await this.audit.record(tx, {
+        actorId: me.id,
+        action: 'worker.amount',
+        entityType: 'worker',
+        entityId: id,
+        summary: `Updated Kafala amount for ${current.code}: ${from} to ${amount}`,
+        changes: { amount: { from, to: amount } },
+        ip,
+      });
+      return this.load(tx, id);
+    });
+  }
+
   async update(me: AuthUser, key: string, dto: UpdateWorkerDto, ip: string | null) {
     // PartialType's IsOptional also skips null, so reject null on non-nullable fields here.
     const nulls: Record<string, string> = {};
@@ -291,9 +324,8 @@ export class WorkersService {
       const merged = { ...before, ...patch };
       const errors = crossFieldErrors(merged);
       if (patch.amount !== undefined) {
-        const agg = await tx.payment.aggregate({ where: { workerId: id, voidedAt: null }, _sum: { amount: true } });
-        const paid = agg._sum.amount?.toNumber() ?? 0;
-        if (patch.amount < paid) errors.amount = `Amount cannot be lower than the SAR ${paid} already paid.`;
+        const low = await this.belowPaid(tx, id, patch.amount);
+        if (low) errors.amount = low;
       }
       if (Object.keys(errors).length) throw this.fieldError('Please correct the highlighted fields.', errors);
       await this.assertNationality(tx, patch.nationality);

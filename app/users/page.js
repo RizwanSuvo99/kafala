@@ -1,6 +1,5 @@
 'use client';
 import { Suspense, useEffect, useRef, useState } from 'react';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useStore } from '@/components/StoreProvider';
 import { Badge, Button, Card, Confirm, ErrorState, Field, LoadingState, NoPermission, PageHeader, Pagination, inputClass } from '@/components/ui';
 import { SecretDialog, UserForm, roleKeys, userPath } from '@/components/UserForm';
@@ -8,6 +7,7 @@ import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/dates';
 import { PERMS, ROLE_LABELS } from '@/lib/permissions';
 import { useApi } from '@/lib/useApi';
+import { useUrlParams } from '@/lib/useUrlParams';
 
 const PAGE_SIZE = 20;
 const STATUSES = { ACTIVE: 'Active', DISABLED: 'Disabled' };
@@ -22,14 +22,7 @@ export default function Users() {
 
 function UsersView() {
   const { t, lang, notify, session } = useStore();
-  const router = useRouter();
-  const pathname = usePathname();
-  const sp = useSearchParams();
-  // The query string the next setParams builds on. router.replace is a transition, so a second change made before the
-  // URL updates must build on the first one's result, not on the stale search params (or it would drop the first).
-  const latest = useRef(sp.toString());
-  const seen = useRef(latest.current);
-  if (sp.toString() !== seen.current) { seen.current = sp.toString(); latest.current = seen.current; }
+  const { sp, setParams } = useUrlParams();
   const myId = session?.user?.id;
 
   // Filters live in the URL; only whitelisted values are used.
@@ -37,19 +30,6 @@ function UsersView() {
   const role = Object.hasOwn(ROLE_LABELS, sp.get('role') ?? '') ? sp.get('role') : '';
   const status = Object.hasOwn(STATUSES, sp.get('status') ?? '') ? sp.get('status') : '';
   const page = Math.max(1, Number.parseInt(sp.get('page'), 10) || 1);
-
-  /** Merges `patch` into the URL; any change other than the page goes back to page 1 in the same update. */
-  const setParams = (patch) => {
-    const next = new URLSearchParams(latest.current);
-    if (!('page' in patch)) next.delete('page');
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === '' || v == null || (k === 'page' && v === 1)) next.delete(k);
-      else next.set(k, String(v));
-    }
-    const s = next.toString();
-    latest.current = s;
-    router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
-  };
 
   // Search box: typed text is pushed to the URL after 300 ms; a URL change (back/forward) updates the box.
   const [text, setText] = useState(q);

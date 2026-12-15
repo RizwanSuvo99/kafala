@@ -1,12 +1,12 @@
 'use client';
-import { Suspense, useEffect, useRef } from 'react';
+import { Suspense, useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useStore } from '@/components/StoreProvider';
 import { Badge, Card, ErrorState, Field, Flag, LoadingState, PageHeader, inputClass } from '@/components/ui';
 import { MonthlyChart, NationalityChart, ProgressChart, StatusChart } from '@/components/charts';
 import { todayRiyadh } from '@/lib/dates';
 import { useApi } from '@/lib/useApi';
+import { useUrlParams } from '@/lib/useUrlParams';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_MONTHS = 36;
@@ -26,11 +26,7 @@ export default function Dashboard() {
 
 function DashboardView() {
   const { t, money, lang, setHasSampleData } = useStore();
-  const router = useRouter();
-  const pathname = usePathname();
-  const sp = useSearchParams();
-  const latest = useRef(sp);
-  latest.current = sp;
+  const { sp, setParams } = useUrlParams();
 
   // The range lives in the URL (dates stay 'YYYY-MM-DD' strings). Unset ends show the server's default:
   // the first day of the month five months ago .. today (Asia/Riyadh).
@@ -39,12 +35,6 @@ function DashboardView() {
   const urlTo = DATE.test(sp.get('to') ?? '') ? sp.get('to') : '';
   const from = urlFrom || monthStart(today, -5);
   const to = urlTo || today;
-  const setParams = (patch) => {
-    const next = new URLSearchParams(latest.current.toString());
-    for (const [k, v] of Object.entries(patch)) { if (v) next.set(k, v); else next.delete(k); }
-    const s = next.toString();
-    router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
-  };
   const rangeError = from > to ? 'The end date must be on or after the start date.' : '';
   const spanError = !rangeError && monthSpan(from, to) > MAX_MONTHS ? 'Choose a range of 36 months or less.' : '';
   const invalid = rangeError || spanError;

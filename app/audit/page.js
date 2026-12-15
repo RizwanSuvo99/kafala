@@ -1,11 +1,11 @@
 'use client';
-import { Fragment, Suspense, useRef, useState } from 'react';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { Fragment, Suspense, useState } from 'react';
 import { useStore } from '@/components/StoreProvider';
 import { Button, Card, ErrorState, Field, LoadingState, NoPermission, PageHeader, Pagination, inputClass } from '@/components/ui';
 import { formatDateTime } from '@/lib/dates';
 import { PERMS } from '@/lib/permissions';
 import { useApi } from '@/lib/useApi';
+import { useUrlParams } from '@/lib/useUrlParams';
 
 const PAGE_SIZE = 20;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -34,31 +34,13 @@ export default function Audit() {
 
 function AuditView() {
   const { t, lang } = useStore();
-  const router = useRouter();
-  const pathname = usePathname();
-  const sp = useSearchParams();
-  // The query string the next setParams builds on. router.replace is a transition, so a second change made before the
-  // URL updates must build on the first one's result, not on the stale search params (or it would drop the first).
-  const latest = useRef(sp.toString());
-  const seen = useRef(latest.current);
-  if (sp.toString() !== seen.current) { seen.current = sp.toString(); latest.current = seen.current; }
+  const { sp, setParams } = useUrlParams();
 
   // Filters live in the URL; only whitelisted values are used. Dates stay 'YYYY-MM-DD' strings.
   const entityType = Object.hasOwn(ENTITY_TYPES, sp.get('entityType') ?? '') ? sp.get('entityType') : '';
   const from = DATE.test(sp.get('from') ?? '') ? sp.get('from') : '';
   const to = DATE.test(sp.get('to') ?? '') ? sp.get('to') : '';
   const page = Math.max(1, Number.parseInt(sp.get('page'), 10) || 1);
-  const setParams = (patch) => {
-    const next = new URLSearchParams(latest.current);
-    if (!('page' in patch)) next.delete('page');
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === '' || v == null || (k === 'page' && v === 1)) next.delete(k);
-      else next.set(k, String(v));
-    }
-    const s = next.toString();
-    latest.current = s;
-    router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
-  };
 
   const rangeError = from && to && from > to ? 'The end date must be on or after the start date.' : '';
   const { data, meta, error, loading, reload } = useApi(rangeError ? null : '/audit', { entityType, from, to, page, pageSize: PAGE_SIZE });

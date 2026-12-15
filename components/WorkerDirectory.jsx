@@ -1,6 +1,5 @@
 'use client';
 import { Suspense, useEffect, useRef, useState } from 'react';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useStore } from './StoreProvider';
 import { Button, ErrorState, LoadingState, PageHeader, Pagination, inputClass } from './ui';
 import WorkerCard from './WorkerCard';
@@ -9,6 +8,7 @@ import { NATIONS, KAFALA } from '@/data/options';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/useApi';
 import { PERMS } from '@/lib/permissions';
+import { useUrlParams } from '@/lib/useUrlParams';
 
 const PAGE_SIZE = 12;
 const SORTS = [['name', 'Name'], ['code', 'ID'], ['iqamaExpiry', 'Iqama expiry'], ['-remaining', 'Remaining balance']];
@@ -22,11 +22,7 @@ export default function WorkerDirectory(props) {
 /** Filters, sort, page and the archived view live in the URL, so back/refresh keep the view. */
 function Directory({ title, nationality }) {
   const { t, can, notify, nationalities } = useStore();
-  const router = useRouter();
-  const pathname = usePathname();
-  const sp = useSearchParams();
-  const latest = useRef(sp);
-  latest.current = sp;
+  const { sp, setParams } = useUrlParams({ sort: DEFAULT_SORT });
 
   const canRestore = can(PERMS.WORKERS_RESTORE);
   const q = sp.get('q') ?? '';
@@ -37,18 +33,6 @@ function Directory({ title, nationality }) {
   const sort = SORTS.some(([v]) => v === sp.get('sort')) ? sp.get('sort') : DEFAULT_SORT;
   const page = Math.max(1, Number.parseInt(sp.get('page'), 10) || 1);
   const archived = canRestore && sp.get('archived') === '1';
-
-  /** Merges `patch` into the URL (empty values removed); any change other than the page goes back to page 1. */
-  const setParams = (patch) => {
-    const next = new URLSearchParams(latest.current.toString());
-    if (!('page' in patch)) next.delete('page');
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === '' || v == null || v === false || (k === 'page' && v === 1) || (k === 'sort' && v === DEFAULT_SORT)) next.delete(k);
-      else next.set(k, v === true ? '1' : String(v));
-    }
-    const s = next.toString();
-    router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
-  };
 
   // Search box: typed text is pushed to the URL after 300 ms; a URL change (back/forward) updates the box.
   const [text, setText] = useState(q);

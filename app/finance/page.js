@@ -1,7 +1,6 @@
 'use client';
 import Link from 'next/link';
 import { Suspense, useEffect, useRef, useState } from 'react';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useStore } from '@/components/StoreProvider';
 import { Button, Card, ErrorState, Field, LoadingState, PageHeader, Pagination, inputClass } from '@/components/ui';
 import ExpenseTable from '@/components/ExpenseTable';
@@ -10,6 +9,7 @@ import { EXPENSE_TYPES } from '@/data/options';
 import { MONTHLY } from '@/lib/finance';
 import { useApi } from '@/lib/useApi';
 import { PERMS } from '@/lib/permissions';
+import { useUrlParams } from '@/lib/useUrlParams';
 
 const PAGE_SIZE = 20;
 const EXPENSE_STATUSES = ['Paid', 'Planned'];
@@ -21,26 +21,12 @@ export default function Finance() {
 
 function FinanceView() {
   const { t, money, can, settings } = useStore();
-  const router = useRouter();
-  const pathname = usePathname();
-  const sp = useSearchParams();
-  const latest = useRef(sp);
-  latest.current = sp;
+  const { sp, setParams } = useUrlParams();
   const installment = settings?.installmentAmount ?? MONTHLY;
 
   // The installment table's search and page live in the URL.
   const q = sp.get('q') ?? '';
   const page = Math.max(1, Number.parseInt(sp.get('page'), 10) || 1);
-  const setParams = (patch) => {
-    const next = new URLSearchParams(latest.current.toString());
-    if (!('page' in patch)) next.delete('page');
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === '' || v == null || (k === 'page' && v === 1)) next.delete(k);
-      else next.set(k, String(v));
-    }
-    const s = next.toString();
-    router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
-  };
 
   // Search box: typed text is pushed to the URL after 300 ms; a URL change (back/forward) updates the box.
   const [text, setText] = useState(q);

@@ -1,12 +1,12 @@
 'use client';
-import { Suspense, useEffect, useRef, useState } from 'react';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
 import { useStore } from '@/components/StoreProvider';
 import { Card, Field, LoadingState, PageHeader, inputClass } from '@/components/ui';
 import PaymentTable from '@/components/PaymentTable';
 import { WorkerPicker } from '@/components/forms';
 import { METHODS } from '@/data/options';
 import { useApi } from '@/lib/useApi';
+import { useUrlParams } from '@/lib/useUrlParams';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -18,11 +18,7 @@ export default function Payments() {
 
 function PaymentsView() {
   const { t, money } = useStore();
-  const router = useRouter();
-  const pathname = usePathname();
-  const sp = useSearchParams();
-  const latest = useRef(sp);
-  latest.current = sp;
+  const { sp, setParams } = useUrlParams();
 
   // Filters live in the URL; only whitelisted values are used. Dates stay 'YYYY-MM-DD' strings.
   const workerId = UUID.test(sp.get('workerId') ?? '') ? sp.get('workerId') : '';
@@ -30,16 +26,6 @@ function PaymentsView() {
   const to = DATE.test(sp.get('to') ?? '') ? sp.get('to') : '';
   const method = METHODS.includes(sp.get('method')) ? sp.get('method') : '';
   const voided = sp.get('voided') === '1';
-  const setParams = (patch) => {
-    const next = new URLSearchParams(latest.current.toString());
-    next.delete('page');
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === '' || v == null || v === false) next.delete(k);
-      else next.set(k, v === true ? '1' : String(v));
-    }
-    const s = next.toString();
-    router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
-  };
 
   const worker = useApi(workerId ? `/workers/${encodeURIComponent(workerId)}` : null);
   const workerLabel = worker.data && worker.data.id === workerId ? `${worker.data.code} · ${worker.data.name}` : undefined;

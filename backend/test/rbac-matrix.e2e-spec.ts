@@ -79,11 +79,12 @@ describe('RBAC matrix (e2e)', () => {
   // Routes that end the caller's own sessions (logout-all) run last so they cannot invalidate the shared tokens.
   const ordered = [...protectedRoutes].sort((a, b) => Number(!!a.freshLogin) - Number(!!b.freshLogin));
   const matrix = ordered.flatMap((r) => ROLE_KEYS.map((role) => [r, role] as const));
+  const grants = (role: RoleKey) => ROLE_GRANTS[role] as readonly string[];
 
   it.each(matrix)('%o as %s', async (r, role) => {
     const token = r.freshLogin ? (await loginAs(app, role)).token : tokens[role];
     const res = await send(app, r, token);
-    const allowed = r.permission === 'any' || ROLE_GRANTS[role].includes(r.permission);
+    const allowed = r.permission === 'any' || grants(role).includes(r.permission);
     const label = `${role} ${key(r)} -> ${res.status} ${JSON.stringify(res.body).slice(0, 200)}`;
     if (allowed) {
       expect(res.status, label).not.toBe(403);

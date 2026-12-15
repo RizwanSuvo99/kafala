@@ -99,7 +99,7 @@ function dataUrlToBlob(dataUrl) {
  * `amount` is sent only with workers:update-amount and `record` only with workers:verify; otherwise they are read-only.
  */
 export function WorkerForm({ worker, onClose, onSaved }) {
-  const { t, can, notify, company } = useStore();
+  const { t, can, notify, company, refreshSampleData } = useStore();
   const router = useRouter();
   const canAmount = can(PERMS.WORKERS_UPDATE_AMOUNT);
   const canVerify = can(PERMS.WORKERS_VERIFY);
@@ -132,6 +132,7 @@ export function WorkerForm({ worker, onClose, onSaved }) {
       }
     }
     onSaved?.(saved);
+    refreshSampleData?.(); // a save can move the record off (or onto) sample data
     onClose();
     if (!worker) router.push(`/worker/${saved.code}`);
   };

@@ -21,7 +21,7 @@ export default function WorkerDirectory(props) {
 
 /** Filters, sort, page and the archived view live in the URL, so back/refresh keep the view. */
 function Directory({ title, nationality }) {
-  const { t, can, notify, nationalities } = useStore();
+  const { t, can, notify, nationalities, refreshSampleData } = useStore();
   const { sp, setParams } = useUrlParams({ sort: DEFAULT_SORT });
 
   const canRestore = can(PERMS.WORKERS_RESTORE);
@@ -68,6 +68,7 @@ function Directory({ title, nationality }) {
     try {
       await api.post(`/workers/${w.id}/restore`);
       notify(t('Worker restored.'));
+      refreshSampleData?.();
       reload();
     } catch (err) {
       // 409: an active worker now holds the same passport or Iqama; the field message says which.

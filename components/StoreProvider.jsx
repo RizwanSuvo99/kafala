@@ -28,6 +28,12 @@ export default function StoreProvider({ children }) {
   const [refTick, setRefTick] = useState(0);
   const reloadReference = useCallback(() => { loadedFor.current = null; setRefTick((n) => n + 1); }, []);
   const [hasSampleData, setHasSampleData] = useState(false);
+  /** Re-reads GET /settings after a change that can add or remove sample workers (archive, restore, worker save). */
+  const refreshSampleData = useCallback(() => api.get('/settings').then(({ data }) => {
+    if (!data) return;
+    setHasSampleData(!!data.hasSampleData);
+    setRef((prev) => ({ ...prev, settings: data }));
+  }, () => {}), []);
   const loadedFor = useRef(null);
   const loadGen = useRef(0); // only the latest reference load may apply its answer
 
@@ -95,6 +101,8 @@ export default function StoreProvider({ children }) {
         company: company === undefined ? prev.company : company,
       }));
       setReferenceError(failed);
+      // GET /settings carries hasSampleData, so the banner is right on any page, including a deep link or reload.
+      if (settings) setHasSampleData(!!settings.hasSampleData);
       if (company?.name) save(COMPANY_NAME_KEY, company.name);
     });
   }, [ready, user, refTick]);
@@ -153,9 +161,9 @@ export default function StoreProvider({ children }) {
         setRef((prev) => ({ ...prev, company }));
         if (company?.name) save(COMPANY_NAME_KEY, company.name);
       },
-      hasSampleData, setHasSampleData,
+      hasSampleData, setHasSampleData, refreshSampleData,
     };
-  }, [lang, user, session, sessionReady, sessionError, signedOut, restore, adopt, ref, referenceError, reloadReference, hasSampleData]);
+  }, [lang, user, session, sessionReady, sessionError, signedOut, restore, adopt, ref, referenceError, reloadReference, hasSampleData, refreshSampleData]);
 
   return (
     <Ctx.Provider value={value}>

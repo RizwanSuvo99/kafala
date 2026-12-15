@@ -31,12 +31,15 @@ export class SettingsService {
   }
 
   /**
-   * GET /settings: the settings plus resetEmailEnabled, false when production runs without SMTP (no reset email is
-   * sent; ask an admin).
+   * GET /settings: the settings plus two session-wide flags the UI loads once with its reference data.
+   * - resetEmailEnabled: false when production runs without SMTP (no reset email is sent; ask an admin).
+   * - hasSampleData: any non-archived worker marked as sample data (same rule as the dashboard), for the banner.
    */
-  async forClient(): Promise<Settings & { resetEmailEnabled: boolean }> {
+  async forClient(): Promise<Settings & { resetEmailEnabled: boolean; hasSampleData: boolean }> {
     const settings = await this.get();
-    return { ...settings, resetEmailEnabled: this.resetEmailEnabled() };
+    const rows = await this.prisma.$queryRaw<{ any: boolean }[]>`
+      SELECT EXISTS (SELECT 1 FROM workers WHERE archived_at IS NULL AND record_status = 'sample') AS any`;
+    return { ...settings, resetEmailEnabled: this.resetEmailEnabled(), hasSampleData: rows[0]?.any === true };
   }
 
   resetEmailEnabled(): boolean {

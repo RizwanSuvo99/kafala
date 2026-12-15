@@ -31,7 +31,7 @@ const NATIONALITIES = [
 ];
 
 /** A fake backend: /auth/refresh restores `user` (or 401 / network error), reference data loads. */
-function server(user, { offline = false, refreshStatus } = {}) {
+function server(user, { offline = false, refreshStatus, settings = { sampleResetEnabled: false } } = {}) {
   return vi.fn(async (url) => {
     const u = String(url);
     if (u.endsWith('/auth/refresh')) {
@@ -41,7 +41,7 @@ function server(user, { offline = false, refreshStatus } = {}) {
     }
     if (u.endsWith('/auth/logout')) return json(204);
     if (u.endsWith('/company')) return json(200, { data: { name: 'ACME Factory', type: 'LLC', unifiedNumber: '1' } });
-    if (u.endsWith('/settings')) return json(200, { data: { sampleResetEnabled: false } });
+    if (u.endsWith('/settings')) return json(200, { data: typeof settings === 'function' ? settings() : settings });
     if (u.endsWith('/nationalities')) return json(200, { data: NATIONALITIES });
     return json(404, { error: { status: 404, code: 'NOT_FOUND', message: 'Not found.' } });
   });
@@ -201,5 +201,39 @@ describe('Avatar (Review Focus 6)', () => {
     expect(String(fetchMock.mock.calls[0][0])).toBe('/api/v1/workers/abc/photo?v=1');
     unmount();
     expect(revoke).toHaveBeenCalledWith('blob:photo-1');
+  });
+});
+
+describe('sample-data banner (M4)', () => {
+  const BANNER = 'All names, numbers and amounts marked as sample data are invented and are not verified records.';
+
+  it('shows on a deep link to any page when GET /settings says hasSampleData', async () => {
+    nav.path = '/workers';
+    vi.stubGlobal('fetch', server(ADMIN, { settings: { sampleResetEnabled: false, hasSampleData: true } }));
+    renderShell();
+    expect(await screen.findByText(BANNER)).toBeTruthy();
+  });
+
+  it('stays hidden when there is no sample data', async () => {
+    nav.path = '/workers';
+    vi.stubGlobal('fetch', server(ADMIN, { settings: { sampleResetEnabled: false, hasSampleData: false } }));
+    renderShell();
+    await screen.findByText('page body');
+    await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).endsWith('/settings'))).toBe(true));
+    expect(screen.queryByText(BANNER)).toBeNull();
+  });
+
+  it('refreshSampleData re-reads /settings and hides the banner (e.g. after archiving the last sample worker)', async () => {
+    const { useStore } = await import('@/components/StoreProvider');
+    let sample = true;
+    let store;
+    function Probe() { store = useStore(); return null; }
+    nav.path = '/workers';
+    vi.stubGlobal('fetch', server(ADMIN, { settings: () => ({ sampleResetEnabled: false, hasSampleData: sample }) }));
+    render(<StoreProvider><Shell><Probe /><p>page body</p></Shell></StoreProvider>);
+    expect(await screen.findByText(BANNER)).toBeTruthy();
+    sample = false;
+    await store.refreshSampleData();
+    await waitFor(() => expect(screen.queryByText(BANNER)).toBeNull());
   });
 });

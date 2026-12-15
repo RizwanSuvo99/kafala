@@ -21,9 +21,9 @@ describe('SettingsService', () => {
     expect(prisma.appSettings.findUnique).not.toHaveBeenCalled();
   });
 
-  it('forClient adds resetEmailEnabled (false only in production without SMTP)', async () => {
+  it('forClient adds resetEmailEnabled (false only in production without SMTP) and hasSampleData', async () => {
     expect(await make({ NODE_ENV: 'production' }).svc.forClient()).toEqual({
-      installmentAmount: 6000, iqamaAlertDays: 30, sampleResetEnabled: false, resetEmailEnabled: false,
+      installmentAmount: 6000, iqamaAlertDays: 30, sampleResetEnabled: false, resetEmailEnabled: false, hasSampleData: true,
     });
     expect((await make({ NODE_ENV: 'production', SMTP_URL: 'smtp://x' }).svc.forClient()).resetEmailEnabled).toBe(true);
     expect((await make({ NODE_ENV: 'development' }).svc.forClient()).resetEmailEnabled).toBe(true);

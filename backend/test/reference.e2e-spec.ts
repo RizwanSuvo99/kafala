@@ -4,6 +4,7 @@ import { loginAs } from './helpers/auth.js';
 import { createTestApp } from './helpers/app.js';
 import { createTestPrisma, resetDb } from './helpers/db.js';
 import { PrismaService } from '../src/database/prisma.service.js';
+import { seedSample } from '../prisma/seed.js';
 import type { RoleKey } from '../src/roles/permissions.js';
 
 const UNIFIED = 'A Unified National Number has 10 digits and starts with 7.';
@@ -41,6 +42,7 @@ describe('Company, settings, nationalities (e2e)', () => {
       iqamaAlertDays: expect.any(Number),
       sampleResetEnabled: expect.any(Boolean),
       resetEmailEnabled: true, // not production: the development mailer writes the link to the log
+      hasSampleData: expect.any(Boolean),
     });
     const n = await api().get('/api/v1/nationalities').set(auth(token)).expect(200);
     expect(n.body.data).toHaveLength(3);
@@ -109,6 +111,18 @@ describe('Company, settings, nationalities (e2e)', () => {
     expect(same.body.data).toEqual(before);
     expect(await count()).toBe(n);
     expect((await api().get('/api/v1/company').set(auth(token)).expect(200)).body.data).toEqual(before);
+  });
+
+  it('GET /settings hasSampleData follows the non-archived sample workers (M4 banner)', async () => {
+    const { token } = await loginAs(app, 'viewer');
+    const flag = async () => (await api().get('/api/v1/settings').set(auth(token)).expect(200)).body.data.hasSampleData;
+    await prisma.$executeRawUnsafe('TRUNCATE TABLE "public"."workers" RESTART IDENTITY CASCADE');
+    expect(await flag()).toBe(false);
+    await seedSample(prisma, { today: '2026-12-15' });
+    expect(await flag()).toBe(true);
+    await prisma.worker.updateMany({ where: { recordStatus: 'sample' }, data: { archivedAt: new Date() } });
+    expect(await flag()).toBe(false);
+    await prisma.$executeRawUnsafe('TRUNCATE TABLE "public"."workers" RESTART IDENTITY CASCADE');
   });
 
   it('GET /auth/forgot-password is public and says whether reset emails are sent (true outside production)', async () => {

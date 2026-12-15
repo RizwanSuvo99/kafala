@@ -20,7 +20,7 @@ const when = (iso, lang) => new Date(iso).toLocaleString(lang === 'ar' ? 'ar-SA-
 export default function Profile() {
   const { id } = useParams();
   const router = useRouter();
-  const { t, lang, money, notify, can, company, settings, nationalities } = useStore();
+  const { t, lang, money, notify, can, company, settings, nationalities, refreshSampleData } = useStore();
   const [dialog, setDialog] = useState(null);
   const [listKey, setListKey] = useState(0);
   const [preparing, setPreparing] = useState(false);
@@ -47,6 +47,7 @@ export default function Profile() {
     try {
       await api.post(`/workers/${w.id}/archive`);
       notify(t('Worker archived.'));
+      refreshSampleData?.();
       router.push('/workers');
     } catch (err) {
       notify(t(err?.message || 'Something went wrong. Please try again.'));

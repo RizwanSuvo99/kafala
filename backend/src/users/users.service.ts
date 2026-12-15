@@ -201,13 +201,15 @@ export class UsersService {
         () => dto.role !== undefined && dto.role !== 'admin',
         dto.role !== undefined && dto.role !== 'admin',
       );
-      const newRole = dto.role ?? before.role.key;
-      const roleRow = await tx.role.findUniqueOrThrow({ where: { key: newRole } });
+      // Only touch role_id when a role was requested; never re-derive it from the (possibly stale) read.
+      const roleRow = dto.role
+        ? await tx.role.findUniqueOrThrow({ where: { key: dto.role } })
+        : null;
       const after = await tx.user.update({
         where: { id },
         data: {
           ...(dto.fullName !== undefined ? { fullName: dto.fullName } : {}),
-          roleId: roleRow.id,
+          ...(roleRow ? { roleId: roleRow.id } : {}),
         },
         select: userSelect,
       });

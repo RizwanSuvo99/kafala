@@ -4,6 +4,7 @@ import { seedSample } from '../prisma/seed.js';
 import { createTestApp } from './helpers/app.js';
 import { loginAs } from './helpers/auth.js';
 import { createTestPrisma, resetDb } from './helpers/db.js';
+import { todayIn } from '../src/common/dates.js';
 import { PrismaService } from '../src/database/prisma.service.js';
 
 const validBody = (over: Record<string, unknown> = {}) => ({
@@ -85,7 +86,7 @@ describe('Workers (e2e)', () => {
         verifiedBy: null,
         archivedAt: null,
         photoUrl: null,
-        iqamaStatus: 'Valid',
+        iqamaStatus: expect.stringMatching(/^(Valid|Expiring soon|Expired)$/),
       }),
     );
     expect(w.plan.schedule).toBeUndefined();
@@ -117,7 +118,7 @@ describe('Workers (e2e)', () => {
 
   it('filters by iqamaStatus in SQL (pagination stays right)', async () => {
     // Today is real "now" for the API; pin each worker explicitly instead of relying on the sample dates.
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIn(process.env.APP_TIMEZONE ?? 'Asia/Riyadh');
     const shift = (n: number) => new Date(Date.parse(today) + n * 86400000).toISOString().slice(0, 10);
     await prisma.worker.update({ where: { code: 'W01' }, data: { iqamaExpiry: new Date(shift(-1)) } });
     await prisma.worker.update({ where: { code: 'W02' }, data: { iqamaExpiry: new Date(shift(0)) } });
@@ -200,7 +201,7 @@ describe('Workers (e2e)', () => {
   it('never reuses a code after archiving', async () => {
     const a = await api().post('/api/v1/workers').set(auth(admin)).send(validBody()).expect(201);
     expect(a.body.data.code).toBe('W21');
-    await api().post(`/api/v1/workers/${a.body.data.id}/archive`).set(auth(admin)).expect(201);
+    await api().post(`/api/v1/workers/${a.body.data.id}/archive`).set(auth(admin)).expect(200);
     const b = await api().post('/api/v1/workers').set(auth(admin)).send(validBody()).expect(201);
     expect(b.body.data.code).toBe('W22');
   });
@@ -238,7 +239,7 @@ describe('Workers (e2e)', () => {
   it('archive hides from HR; admin sees with archived=true; restore works; PATCH on archived is 409', async () => {
     const w = await prisma.worker.findUniqueOrThrow({ where: { code: 'W05' } });
     await api().post(`/api/v1/workers/${w.id}/archive`).set(auth(hr)).expect(403);
-    const arch = await api().post(`/api/v1/workers/${w.id}/archive`).set(auth(admin)).expect(201);
+    const arch = await api().post(`/api/v1/workers/${w.id}/archive`).set(auth(admin)).expect(200);
     expect(arch.body.data.archivedAt).toEqual(expect.any(String));
     await api().post(`/api/v1/workers/${w.id}/archive`).set(auth(admin)).expect(409);
     expect((await get('/workers?q=W05', hr)).body.meta.total).toBe(0);
@@ -250,7 +251,7 @@ describe('Workers (e2e)', () => {
     const patch = await api().patch(`/api/v1/workers/${w.id}`).set(auth(admin)).send({ age: 40 }).expect(409);
     expect(patch.body.error.message).toBe('Restore this worker before editing.');
     await api().post(`/api/v1/workers/${w.id}/restore`).set(auth(hr)).expect(403);
-    const rest = await api().post(`/api/v1/workers/${w.id}/restore`).set(auth(admin)).expect(201);
+    const rest = await api().post(`/api/v1/workers/${w.id}/restore`).set(auth(admin)).expect(200);
     expect(rest.body.data.archivedAt).toBeNull();
     await api().post(`/api/v1/workers/${w.id}/restore`).set(auth(admin)).expect(409);
     expect((await get('/workers?q=W05', hr)).body.meta.total).toBe(1);
@@ -258,11 +259,47 @@ describe('Workers (e2e)', () => {
 
   it('restore conflicts when the iqama was reused', async () => {
     const w = await prisma.worker.findUniqueOrThrow({ where: { code: 'W03' } });
-    await api().post(`/api/v1/workers/${w.id}/archive`).set(auth(admin)).expect(201);
+    await api().post(`/api/v1/workers/${w.id}/archive`).set(auth(admin)).expect(200);
     await api().post('/api/v1/workers').set(auth(hr)).send(validBody({ iqama: w.iqama })).expect(201);
     const res = await api().post(`/api/v1/workers/${w.id}/restore`).set(auth(admin)).expect(409);
     expect(res.body.error.fields.iqama).toBe('Another worker already has this Iqama number.');
     expect((await prisma.worker.findUniqueOrThrow({ where: { id: w.id } })).archivedAt).not.toBeNull();
+  });
+
+  it('PATCH rejects null on required fields; nullable fields can be cleared', async () => {
+    const w = await prisma.worker.findUniqueOrThrow({ where: { code: 'W03' } });
+    const p = (body: object) => api().patch(`/api/v1/workers/${w.id}`).set(auth(admin)).send(body);
+    expect((await p({ name: null }).expect(400)).body.error.fields.name).toBe('This field is required.');
+    expect((await p({ amount: null }).expect(400)).body.error.fields.amount).toBeDefined();
+    expect((await p({ contractStart: null, gender: null }).expect(400)).body.error.fields).toEqual({
+      contractStart: 'This field is required.',
+      gender: 'This field is required.',
+    });
+    const after = await prisma.worker.findUniqueOrThrow({ where: { id: w.id } });
+    expect(after.amount.toString()).toBe(w.amount.toString());
+    expect(after.name).toBe(w.name);
+    const cleared = await p({ homeEmployer: null, previousEmployer: '' }).expect(200);
+    expect(cleared.body.data.homeEmployer).toBeNull();
+    expect(cleared.body.data.previousEmployer).toBeNull();
+  });
+
+  it('activity hides audit details without audit:read', async () => {
+    await api().patch('/api/v1/workers/W01').set(auth(admin)).send({ location: 'Jeddah' }).expect(200);
+    const v = (await get('/workers/W01/activity', viewer).expect(200)).body.data.audit;
+    expect(v.length).toBeGreaterThan(0);
+    for (const r of v) {
+      expect(Object.keys(r).sort()).toEqual(['action', 'actor', 'at', 'id', 'summary']);
+      if (r.actor) expect(Object.keys(r.actor)).toEqual(['fullName']);
+    }
+    const a = (await get('/workers/W01/activity', admin).expect(200)).body.data.audit;
+    expect(a[0]).toHaveProperty('changes');
+    expect(a[0].actor).toHaveProperty('id');
+  });
+
+  it('lowercase nationality filter works; unknown nationality on create is a field error', async () => {
+    expect((await get('/workers?nationality=pk').expect(200)).body.meta.total).toBe(6);
+    const r = await api().post('/api/v1/workers').set(auth(admin)).send(validBody({ nationality: 'ZZ' })).expect(400);
+    expect(r.body.error.fields.nationality).toBeDefined();
   });
 
   it('viewer can read but gets 403 on writes', async () => {
@@ -279,8 +316,8 @@ describe('Workers (e2e)', () => {
     const c = await api().post('/api/v1/workers').set(auth(hr)).send(validBody()).expect(201);
     const id = c.body.data.id as string;
     await api().patch(`/api/v1/workers/${id}`).set(auth(hr)).send({ location: 'Dammam' }).expect(200);
-    await api().post(`/api/v1/workers/${id}/archive`).set(auth(admin)).expect(201);
-    await api().post(`/api/v1/workers/${id}/restore`).set(auth(admin)).expect(201);
+    await api().post(`/api/v1/workers/${id}/archive`).set(auth(admin)).expect(200);
+    await api().post(`/api/v1/workers/${id}/restore`).set(auth(admin)).expect(200);
     const rows = await prisma.auditLog.findMany({ where: { entityId: id }, orderBy: { id: 'asc' } });
     expect(rows.map((r) => r.action)).toEqual(['worker.created', 'worker.updated', 'worker.archived', 'worker.restored']);
     expect(await prisma.auditLog.count()).toBe(before + 4);

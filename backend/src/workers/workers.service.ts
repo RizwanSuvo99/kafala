@@ -13,7 +13,7 @@ import { parseSort } from '../common/dto/list-query.dto.js';
 import { todayIn } from '../common/dates.js';
 import { fromWire, toWire } from '../common/enums.js';
 import { escapeLike } from '../common/like.js';
-import { crossFieldErrors } from '../common/validators/worker-rules.js';
+import { crossFieldErrors, M } from '../common/validators/worker-rules.js';
 import type { Env } from '../config/env.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { PlanService } from '../finance/plan.service.js';
@@ -30,6 +30,7 @@ type WireInput = { [K in keyof Fields]?: Fields[K] extends string ? string : Fie
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const include = { verifiedBy: { select: { id: true, fullName: true } }, photo: { select: { workerId: true } } } as const;
+const NULLABLE = new Set(['previousEmployer', 'homeEmployer', 'transferDate']);
 const toDate = (s: string) => new Date(`${s}T00:00:00Z`);
 const has = (u: AuthUser, p: string) => u.permissions.includes(p);
 
@@ -142,7 +143,15 @@ export class WorkersService {
       this.prisma.expense.findMany({ where: { workerId: id, deletedAt: null }, orderBy: [{ incurredOn: 'desc' }, { code: 'desc' }] }),
     ]);
     return {
-      audit: audit.items,
+      audit: has(user, 'audit:read')
+        ? audit.items
+        : audit.items.map((r) => ({
+            id: r.id,
+            at: r.at,
+            action: r.action,
+            summary: r.summary,
+            actor: r.actor ? { fullName: r.actor.fullName } : null,
+          })),
       payments: payments.map((p) => ({
         id: p.id,
         code: p.code,
@@ -253,8 +262,14 @@ export class WorkersService {
   }
 
   async update(me: AuthUser, key: string, dto: UpdateWorkerDto, ip: string | null) {
+    // PartialType's IsOptional also skips null, so reject null on non-nullable fields here.
+    const nulls: Record<string, string> = {};
+    for (const [k, v] of Object.entries(dto)) {
+      if (v === null && !NULLABLE.has(k)) nulls[k] = k === 'amount' ? M.amount : M.required;
+    }
+    if (Object.keys(nulls).length) throw this.fieldError('Please correct the highlighted fields.', nulls);
     return this.prisma.tx(async (tx) => {
-      const { id } = await this.resolve(tx, key);
+      const { id } = await this.resolve(tx, key, me);
       await this.lock(tx, id);
       const current = await tx.worker.findUniqueOrThrow({ where: { id } });
       if (current.archivedAt) throw new ConflictException('Restore this worker before editing.');
@@ -315,7 +330,7 @@ export class WorkersService {
 
   async archive(me: AuthUser, key: string, ip: string | null) {
     return this.prisma.tx(async (tx) => {
-      const { id } = await this.resolve(tx, key);
+      const { id } = await this.resolve(tx, key, me);
       await this.lock(tx, id);
       const w = await tx.worker.findUniqueOrThrow({ where: { id } });
       if (w.archivedAt) throw new ConflictException('This worker is already archived.');
@@ -334,7 +349,7 @@ export class WorkersService {
 
   async restore(me: AuthUser, key: string, ip: string | null) {
     return this.prisma.tx(async (tx) => {
-      const { id } = await this.resolve(tx, key);
+      const { id } = await this.resolve(tx, key, me);
       await this.lock(tx, id);
       const w = await tx.worker.findUniqueOrThrow({ where: { id } });
       if (!w.archivedAt) throw new ConflictException('This worker is not archived.');

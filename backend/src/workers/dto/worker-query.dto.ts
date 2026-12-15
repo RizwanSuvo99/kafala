@@ -6,7 +6,7 @@ import { WIRE } from '../../common/enums.js';
 export const IQAMA_STATUSES = ['Valid', 'Expiring soon', 'Expired'] as const;
 
 export class WorkerQueryDto extends ListQueryDto {
-  @IsOptional() @Matches(/^[A-Z]{2}$/) nationality?: string;
+  @IsOptional() @Transform(({ value }) => (typeof value === 'string' ? value.toUpperCase() : value)) @Matches(/^[A-Z]{2}$/) nationality?: string;
   @IsOptional() @IsIn(WIRE.kafalaStatus) kafalaStatus?: string;
   @IsOptional() @IsIn(WIRE.employmentStatus) employmentStatus?: string;
   @IsOptional() @IsIn(IQAMA_STATUSES) iqamaStatus?: (typeof IQAMA_STATUSES)[number];

@@ -14,7 +14,8 @@ const numeric = ({ value }: { value: unknown }) =>
 
 export class CreateWorkerDto {
   @Transform(trim) @Rule(checks.text) name: string;
-  @Transform(upper) @Rule(checks.oneOf(['BD', 'PK', 'IN']), { message: 'This field is required.' }) nationality: string;
+  /** Existence is checked against the nationalities table in the service. */
+  @Transform(upper) @Rule(checks.text) nationality: string;
   @Transform(numeric) @Rule(checks.age) age: number;
   @Rule(checks.oneOf(WIRE.gender)) gender: string;
   @Transform(upper) @Rule(checks.passport) passport: string;

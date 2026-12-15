@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import type { AuthUser } from '../auth/auth-user.js';
@@ -48,12 +48,14 @@ export class WorkersController {
   }
 
   @Post(':idOrCode/archive')
+  @HttpCode(200)
   @RequirePermissions('workers:archive')
   async archive(@CurrentUser() me: AuthUser, @Param('idOrCode') key: string, @Req() req: Request) {
     return ok(await this.workers.archive(me, key, req.ip ?? null));
   }
 
   @Post(':idOrCode/restore')
+  @HttpCode(200)
   @RequirePermissions('workers:restore')
   async restore(@CurrentUser() me: AuthUser, @Param('idOrCode') key: string, @Req() req: Request) {
     return ok(await this.workers.restore(me, key, req.ip ?? null));

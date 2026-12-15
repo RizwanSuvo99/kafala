@@ -1,0 +1,56 @@
+# Testing Report
+
+Last updated: 2026-12-15 (Task 34, branch `feat/fullstack`).
+
+## Suite counts
+
+| Suite | Command | Database | Result |
+|---|---|---|---|
+| Backend unit (Vitest) | `cd backend && npm test` | none | 69 passed (14 files) |
+| Backend e2e (Vitest + supertest) | `cd backend && npm run test:e2e` | `kafala_test` | 398 passed (19 files) |
+| Frontend node tests | `npm test` (first half: `node --test tests/*.test.js`) | none | 4 passed |
+| Frontend unit/component (Vitest + jsdom) | `npm test` (second half: `vitest run`) | none | 240 passed (24 files) |
+| End-to-end (Playwright, Chromium) | `npm run test:e2e` | `kafala_e2e` | 30 passed (9 spec files) |
+
+Playwright HTML report: `playwright-report/index.html` (git-ignored; open with `npx playwright show-report`).
+Failure traces and screenshots go to `test-results/` (git-ignored).
+
+## Playwright suite
+
+`playwright.config.mjs` starts three servers and stops them when the run ends:
+
+| Server | Port | Notes |
+|---|---|---|
+| NestJS (`npm run build && node dist/main.js`) | 4100 | `DATABASE_URL` = `kafala_e2e`, `ALLOW_SAMPLE_RESET=true`, `LOGIN_THROTTLE_LIMIT=1000`, `THROTTLE_LIMIT=10000` (production defaults unchanged), throwaway JWT secret |
+| NestJS, short TTL (`node dist/main.js`) | 4101 | Same, plus `JWT_ACCESS_TTL=5s`. Used only by the token-expiry test |
+| `next dev -p 3100` | 3100 | `API_ORIGIN=http://localhost:4100` |
+
+- The `kafala_e2e` URL comes from `E2E_DATABASE_URL`, or from `TEST_DATABASE_URL` in `backend/.env` with the database name swapped. Anything other than `kafala_e2e` is refused.
+- `e2e/global-setup.js` runs `prisma migrate deploy` and `e2e/support/seed-e2e.ts`. The seed uses the guarded `resetDb()` from `backend/test/helpers/db.ts`, then `seedReference`, `seedSample`, and one user per role (`*@e2e.test`, fake test passwords in `e2e/support/users.js`, no forced change), plus `firstlogin@e2e.test`, who must change the password.
+- Every spec file reseeds in `beforeAll`. Specs run one at a time (`workers: 1`).
+- The browser runs in `America/Los_Angeles` (Review Focus 3).
+- The token-expiry test routes the page's `/api/v1` calls to the 5 s backend (`context.route` + `route.fetch`). No other test sees the short TTL.
+- The "import into an empty database" test empties `workers`, `payments`, `expenses` and `worker_photos` directly with `pg` from the test process. No test-only endpoint exists.
+
+| Spec | Tests |
+|---|---|
+| auth | login → dashboard; wrong password message; `firstlogin` forced to change the password; logout → `/login`; reload keeps the session; reload immediately after login keeps the session (5 iterations, refresh 200 each); two tabs reloaded at once both stay signed in (RF1); expired access token refreshed transparently mid-form: `POST /payments 401` → `/auth/refresh 200` → `POST /payments 201`, typed values saved, exactly one payment (RF5) |
+| roles | viewer sees no action buttons on `/workers`, `/finance`, `/worker/W01`; HR adds a worker (amount read-only); Finance records a payment, no "Edit worker"; viewer token `POST /api/v1/payments` → 403 |
+| workers | search `2000000003` → W03; pagination to page 2; add → `/worker/W21`; duplicate Iqama field error (409, focused, values kept); archive then restore as Admin |
+| finance | 6000 on W03: remaining −6000, dashboard "Company-paid to date" +6000; double-click Save → one payment, one Idempotency-Key (RF2); void with reason restores the balance; edit a payment's amount |
+| expenses | HR adds (worker picker) → Finance edits to Paid → Finance deletes (soft delete checked in the DB) |
+| dashboard | date range changes "Paid in period" (84,000 for 1–10 Dec, 66,000 for Nov); Iqama alerts list W14 first |
+| reports | Excel `workforce-report-<date>.xlsx` (zip) and PDF `workers-<date>.pdf` (`%PDF`), non-zero size |
+| admin | backup download (`backup-<Riyadh date>.json`, v2, 20 workers / 41 payments, no users); sample reset; import refused (409 message) on a non-empty database; import into an emptied database (20/41/5) |
+| i18n | switch to Arabic → `dir=rtl` → server field error for a duplicate Iqama shown in Arabic under the field (RF4); language persists to the next sign-in |
+
+## Runs (2026-12-15)
+
+| Run | Scope | Result |
+|---|---|---|
+| 1 | full suite | 30 passed (1.7 min) |
+| 2 | full suite | 30 passed (1.8 min) |
+| 3 | auth + finance + roles, `--repeat-each=3` | 48 passed (2.6 min) |
+| 4 | full suite (HTML report kept) | 30 passed (1.8 min) |
+
+No flaky tests were seen in these runs.

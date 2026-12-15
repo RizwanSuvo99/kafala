@@ -119,3 +119,12 @@ frontend unit (`fe:`) or Playwright (`pw:`) suites, all green in the Task 35 `np
   plain `docker compose up -d db` would recreate it. The data is safe, because it is on the named volume. `dev:all`
   uses `--no-recreate` to avoid this. The owner can recreate the container at a convenient time.
 - The dev admin still has `must_change_password` set. The owner sets the password at first login.
+- Sample reset (dev/demo only; disabled in production) can still deadlock with a concurrent request that reads
+  `payments` or `expenses` before `workers`, which gives a 500 for one side. Retrying works. A later fix could use
+  `lock_timeout` with a retry, or map 40P01 to a 409 "Try again".
+- Cosmetic issues:
+  - On a production server without SMTP, the forgot-password form shows briefly before it is replaced by the "Ask an
+    administrator" note.
+  - A 415 body-encoding error shows the "not valid JSON" message.
+- Finance can tell that an archived worker's payment code exists. A void returns 409 "This worker is archived."
+  instead of 404.

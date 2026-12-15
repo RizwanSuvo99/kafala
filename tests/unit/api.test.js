@@ -501,6 +501,22 @@ describe('api client', () => {
     expect(new Headers(fetchMock.mock.calls[2][1].headers).get('Authorization')).toBe('Bearer new');
   });
 
+  it('a 429 (rate limit) gives a readable, translatable message instead of the throttler text', async () => {
+    const { api } = await loadApi();
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(json(429, { error: { status: 429, code: 'TOO_MANY_REQUESTS', message: 'ThrottlerException: Too Many Requests' } }))
+      .mockResolvedValueOnce(new Response('Too Many Requests', { status: 429 })));
+
+    const a = await api.get('/workers').catch((e) => e);
+    const b = await api.get('/workers').catch((e) => e);
+
+    for (const err of [a, b]) {
+      expect(err.status).toBe(429);
+      expect(err.code).toBe('TOO_MANY_REQUESTS');
+      expect(err.message).toBe('Too many requests. Please wait a minute and try again.');
+    }
+  });
+
   it('a non-JSON error response still gives an ApiError with the status', async () => {
     const { api, ApiError } = await loadApi();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('Bad Gateway', { status: 502 })));

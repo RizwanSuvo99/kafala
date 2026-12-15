@@ -89,6 +89,7 @@ describe('RBAC matrix (e2e)', () => {
     if (allowed) {
       expect(res.status, label).not.toBe(403);
       expect(res.status, label).not.toBe(401);
+      expect(res.status, label).toBeLessThan(500);
     } else {
       expect(res.status, label).toBe(403);
       expect(res.body?.error?.message, label).toBe(PERMISSION_DENIED);
@@ -108,6 +109,7 @@ describe('RBAC matrix (e2e)', () => {
     async (_k, r) => {
       const res = await send(app, r);
       expect(res.status).not.toBe(403);
+      expect(res.status).toBeLessThan(500);
       if (r.path !== '/auth/refresh') expect(res.status).not.toBe(401);
     },
   );

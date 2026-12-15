@@ -110,6 +110,25 @@ function uniqueViolation(
   return null;
 }
 
+export const REQUEST_TOO_LARGE = 'The request is too large.';
+export const INVALID_JSON = 'The request body is not valid JSON.';
+
+/**
+ * A body-parser / http-errors failure (oversized or malformed body) with a client status: `{ status, type }`,
+ * e.g. type 'entity.too.large' (413) or 'entity.parse.failed' (400). Nest's Express adapter wraps these in an
+ * HttpException whose `cause` is the original error; older adapters pass them through raw.
+ */
+function bodyParserError(e: unknown): { status: number } | null {
+  const candidates = [e, e instanceof HttpException ? (e as { cause?: unknown }).cause : undefined];
+  for (const c of candidates) {
+    if (typeof c !== 'object' || c === null) continue;
+    const { status, statusCode, type } = c as { status?: unknown; statusCode?: unknown; type?: unknown };
+    const code = typeof status === 'number' ? status : statusCode;
+    if (typeof code === 'number' && code >= 400 && code < 500 && typeof type === 'string') return { status: code };
+  }
+  return null;
+}
+
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger('Exceptions');
@@ -129,6 +148,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
   }
 
   private toBody(exception: unknown): ErrorBody {
+    // Fixed copy (translated in the UI), never the parser's own text; the import route renders its own errors.
+    const parser = bodyParserError(exception);
+    if (parser) {
+      return { status: parser.status, message: parser.status === 413 ? REQUEST_TOO_LARGE : INVALID_JSON };
+    }
+
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
       const response = exception.getResponse();

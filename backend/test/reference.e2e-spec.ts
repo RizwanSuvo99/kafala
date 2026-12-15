@@ -98,6 +98,19 @@ describe('Company, settings, nationalities (e2e)', () => {
     expect(r.body.data.sampleResetEnabled).toBe(true);
   });
 
+  it('an empty or unchanged PATCH /company changes nothing and writes no audit row (M10)', async () => {
+    const { token } = await loginAs(app, 'admin');
+    const before = (await api().get('/api/v1/company').set(auth(token)).expect(200)).body.data;
+    const count = () => prisma.auditLog.count({ where: { action: 'company.update' } });
+    const n = await count();
+    const empty = await api().patch('/api/v1/company').set(auth(token)).send({}).expect(200);
+    expect(empty.body.data).toEqual(before);
+    const same = await api().patch('/api/v1/company').set(auth(token)).send({ name: before.name }).expect(200);
+    expect(same.body.data).toEqual(before);
+    expect(await count()).toBe(n);
+    expect((await api().get('/api/v1/company').set(auth(token)).expect(200)).body.data).toEqual(before);
+  });
+
   it('GET /auth/forgot-password is public and says whether reset emails are sent (true outside production)', async () => {
     const r = await api().get('/api/v1/auth/forgot-password').expect(200);
     expect(r.body.data).toEqual({ resetEmailEnabled: true });

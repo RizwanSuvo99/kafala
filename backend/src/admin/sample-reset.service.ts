@@ -26,8 +26,11 @@ export class SampleResetService {
     return this.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(${ADMIN_LOCK}::bigint)`;
+        // Lock `workers` first: payment, expense and worker transactions lock a worker row before they touch
+        // payments/expenses, so taking the tables in any other order can deadlock with an in-flight write (40P01).
+        await tx.$executeRawUnsafe('LOCK TABLE "public"."workers" IN ACCESS EXCLUSIVE MODE');
         // No CASCADE: if another table ever references these, this fails instead of silently wiping it.
-        await tx.$executeRawUnsafe('TRUNCATE TABLE "public"."worker_photos", "public"."payments", "public"."expenses", "public"."workers"');
+        await tx.$executeRawUnsafe('TRUNCATE TABLE "public"."workers", "public"."worker_photos", "public"."payments", "public"."expenses"');
         for (const seq of ['worker_code_seq', 'payment_code_seq', 'expense_code_seq']) {
           await tx.$queryRawUnsafe(`SELECT setval('"public"."${seq}"', 1, false)::text AS v`);
         }

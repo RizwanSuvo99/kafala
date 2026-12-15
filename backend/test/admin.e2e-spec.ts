@@ -273,4 +273,34 @@ describe('Admin backup, import and sample reset (e2e)', () => {
     expect(await prisma.auditLog.count({ where: { action: 'admin.import' } })).toBe(1);
     expect(await prisma.auditLog.count({ where: { action: 'admin.sample_reset' } })).toBe(1);
   });
+
+  it('sample reset takes the workers lock first, so it waits for an in-flight payment instead of deadlocking (M1)', async () => {
+    await seedSample(prisma, { today: '2026-12-15' });
+    const w = await prisma.worker.findFirstOrThrow({ where: { code: 'W02' } });
+    const adminId = (await prisma.user.findUniqueOrThrow({ where: { email: 'admin@test.local' } })).id;
+    let reset: Promise<request.Response> | undefined;
+    // Same order as PaymentsService.create: lock the worker row, then write to payments.
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM workers WHERE id = ${w.id}::uuid FOR UPDATE`;
+        reset = api().post('/api/v1/admin/sample-reset').set(auth(admin)).then((r) => r);
+        // Wait until the reset is blocked on the workers table (held by this transaction's row lock).
+        for (let i = 0; ; i++) {
+          const [{ n }] = await prisma.$queryRaw<{ n: number }[]>`
+            SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%workers%' AND pid <> pg_backend_pid()`;
+          if (n > 0) break;
+          if (i > 200) throw new Error('sample reset never waited on the workers lock');
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        await tx.payment.create({
+          data: { workerId: w.id, amount: 1, paidOn: new Date('2026-12-10T00:00:00Z'), method: 'Cash', createdById: adminId, updatedById: adminId },
+        });
+      },
+      { timeout: 30_000 },
+    );
+    const res = await reset!;
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.data).toEqual({ workers: 20, payments: 41, expenses: 5 });
+  });
 });

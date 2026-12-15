@@ -35,8 +35,8 @@ export const ROUTES: RouteSpec[] = [
   { method: 'get', path: '/roles', permission: 'users:manage' },
   // audit
   { method: 'get', path: '/audit', permission: 'audit:read' },
-  // company, settings, nationalities (reference data: any signed-in user)
-  { method: 'get', path: '/company', permission: 'any' },
+  // company, settings, nationalities (reference data: every role holds company:read)
+  { method: 'get', path: '/company', permission: 'company:read' },
   { method: 'patch', path: '/company', permission: 'company:update' },
   { method: 'get', path: '/settings', permission: 'any' },
   { method: 'get', path: '/nationalities', permission: 'any' },

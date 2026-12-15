@@ -15,6 +15,7 @@ export class CompanyController {
   constructor(@Inject(CompanyService) private readonly company: CompanyService) {}
 
   @Get()
+  @RequirePermissions('company:read')
   async get() {
     return ok(await this.company.get());
   }

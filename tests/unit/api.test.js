@@ -430,6 +430,65 @@ describe('api client', () => {
     expect(await refreshSession()).toBeNull();
   });
 
+  it('refreshSession: 429 rejects with status 429 and keeps the session (not null)', async () => {
+    const { refreshSession, setAccessToken, getAccessToken, onSessionEnded, ApiError } = await loadApi();
+    setAccessToken('old');
+    const ended = vi.fn();
+    onSessionEnded(ended);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(429, { error: { status: 429, message: 'ThrottlerException: Too Many Requests' } })));
+
+    const err = await refreshSession().catch((e) => e);
+
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(429);
+    expect(err.code).toBe('TOO_MANY_REQUESTS');
+    expect(err.message).toBe('Too many requests. Please wait a minute and try again.');
+    expect(getAccessToken()).toBe('old');
+    expect(ended).not.toHaveBeenCalled();
+  });
+
+  it.each([500, 501, 502, 503, 504])('refreshSession: %i rejects with status 0 (offline), not a sign-out', async (status) => {
+    const { refreshSession, setAccessToken, getAccessToken } = await loadApi();
+    setAccessToken('old');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('oops', { status })));
+
+    const err = await refreshSession().catch((e) => e);
+
+    expect(err.status).toBe(0);
+    expect(err.message).toBe('Could not reach the server. Check your connection and try again.');
+    expect(getAccessToken()).toBe('old');
+  });
+
+  it.each([400, 401, 403, 404, 409])('refreshSession: %i resolves null (the session is over)', async (status) => {
+    const { refreshSession } = await loadApi();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(status, { error: { status, message: 'x' } })));
+    expect(await refreshSession()).toBeNull();
+  });
+
+  it('a 401 whose refresh gets 429: the call rejects with 429, the session stays, the next action retries the refresh', async () => {
+    const { api, setAccessToken, getAccessToken, onSessionEnded } = await loadApi();
+    setAccessToken('old');
+    const ended = vi.fn();
+    onSessionEnded(ended);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(unauthorized())
+      .mockResolvedValueOnce(json(429, { error: { status: 429, message: 'ThrottlerException: Too Many Requests' } }))
+      .mockResolvedValueOnce(unauthorized())
+      .mockResolvedValueOnce(refreshed('new'))
+      .mockResolvedValueOnce(json(200, { data: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const err = await api.get('/workers').catch((e) => e);
+    expect(err.status).toBe(429);
+    expect(ended).not.toHaveBeenCalled();
+    expect(getAccessToken()).toBe('old');
+
+    const res = await api.get('/workers');
+    expect(res.data).toEqual([]);
+    expect(getAccessToken()).toBe('new');
+    expect(ended).not.toHaveBeenCalled();
+  });
+
   it('never refresh-retries /auth/* calls', async () => {
     const { api, onSessionEnded } = await loadApi();
     const ended = vi.fn();

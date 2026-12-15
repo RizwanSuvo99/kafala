@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, Reflector } from '@nestjs/core';
-import { AUTH_RATE_LIMIT } from './common/decorators/public.decorator.js';
+import { AUTH_RATE_LIMIT, REFRESH_RATE_LIMIT } from './common/decorators/public.decorator.js';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { validateEnv } from './config/env.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
@@ -39,6 +39,13 @@ import { AdminModule } from './admin/admin.module.js';
             ttl: 60_000,
             limit: env.LOGIN_THROTTLE_LIMIT,
             skipIf: (ctx) => !reflector.get<boolean>(AUTH_RATE_LIMIT, ctx.getHandler()),
+          },
+          // Only on POST /auth/refresh (@RefreshRateLimit(), which also skips 'default'): more generous than default.
+          {
+            name: 'refresh',
+            ttl: 60_000,
+            limit: env.THROTTLE_LIMIT * 3,
+            skipIf: (ctx) => !reflector.get<boolean>(REFRESH_RATE_LIMIT, ctx.getHandler()),
           },
         ];
       },

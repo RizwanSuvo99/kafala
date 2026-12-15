@@ -21,6 +21,7 @@ import {
   AllowWhilePasswordChangeRequired,
   AuthRateLimit,
   Public,
+  RefreshRateLimit,
 } from '../common/decorators/public.decorator.js';
 import { ok } from '../common/envelope.js';
 import type { Env } from '../config/env.js';
@@ -96,6 +97,7 @@ export class AuthController {
   }
 
   @Public()
+  @RefreshRateLimit()
   @Post('refresh')
   @HttpCode(200)
   @ApiOperation({

@@ -31,11 +31,12 @@ const NATIONALITIES = [
 ];
 
 /** A fake backend: /auth/refresh restores `user` (or 401 / network error), reference data loads. */
-function server(user, { offline = false } = {}) {
+function server(user, { offline = false, refreshStatus } = {}) {
   return vi.fn(async (url) => {
     const u = String(url);
     if (u.endsWith('/auth/refresh')) {
       if (offline) throw new TypeError('Failed to fetch');
+      if (refreshStatus) return json(refreshStatus, { error: { status: refreshStatus, code: 'X', message: 'ThrottlerException: Too Many Requests' } });
       return user ? json(200, { data: { accessToken: 'tok', user } }) : json(401, { error: { status: 401, code: 'UNAUTHORIZED', message: 'Your session has ended.' } });
     }
     if (u.endsWith('/auth/logout')) return json(204);
@@ -83,6 +84,17 @@ describe('Shell auth gate', () => {
     vi.stubGlobal('fetch', server(null, { offline: true }));
     renderShell();
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(nav.replace).not.toHaveBeenCalled();
+  });
+
+  it.each([429, 500])('a %i from the startup refresh shows the retry state, not the login redirect', async (status) => {
+    nav.path = '/finance';
+    vi.stubGlobal('fetch', server(null, { refreshStatus: status }));
+    renderShell();
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.getByText(status === 429
+      ? 'Too many requests. Please wait a minute and try again.'
+      : 'Could not reach the server. Check your connection and try again.')).toBeTruthy();
     expect(nav.replace).not.toHaveBeenCalled();
   });
 

@@ -108,6 +108,26 @@ describe('useUrlParams', () => {
     expect(query()).toEqual({ method: 'Cash', from: '2026-01-01' });
   });
 
+  it('an unchanged query is not left pending: a later outside URL change is built on', () => {
+    url.search = 'q=x';
+    const { result } = renderHook(() => useUrlParams());
+    act(() => { result.current.setParams({ q: 'x' }); }); // same query: no URL change will follow
+    act(() => { url.search = 'method=Cash'; url.subs.forEach((f) => f()); });
+    act(() => { result.current.setParams({ from: '2026-01-01' }); });
+    expect(query()).toEqual({ method: 'Cash', from: '2026-01-01' });
+  });
+
+  it('reverting to the current URL while a change is in flight still ends on the reverted query', () => {
+    url.search = 'q=x';
+    url.defer = true;
+    const { result } = renderHook(() => useUrlParams());
+    act(() => { result.current.setParams({ q: 'y' }); });
+    act(() => { result.current.setParams({ q: 'x' }); });
+    act(() => { result.current.setParams({ method: 'Cash' }); });
+    flush();
+    expect(query()).toEqual({ q: 'x', method: 'Cash' });
+  });
+
   it('works under StrictMode (no state kept in render)', () => {
     url.defer = true;
     let api;

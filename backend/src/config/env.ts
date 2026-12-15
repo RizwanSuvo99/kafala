@@ -43,7 +43,7 @@ export class Env {
   @Max(65535)
   PORT: number = 4000;
 
-  /** Requests per minute per client. */
+  /** Requests per minute per client and route. POST /auth/refresh allows 3 x this (its own throttler). */
   @Transform(({ value }) => (value === undefined || value === '' ? 100 : Number(value)))
   @IsInt()
   @Min(1)

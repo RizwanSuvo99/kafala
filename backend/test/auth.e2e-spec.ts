@@ -687,6 +687,33 @@ describe('auth rate limits (e2e)', () => {
   });
 });
 
+describe('refresh rate limit (e2e)', () => {
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    // Default limit 2/min: refresh has its own, more generous limit (3 x THROTTLE_LIMIT = 6).
+    app = await createTestApp({ throttleLimit: 2 });
+    const prisma = app.get(PrismaService);
+    await resetDb(prisma);
+    await seedReference(prisma);
+  });
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('POST /auth/refresh allows 3 x the default limit, then returns 429; other routes keep the default limit', async () => {
+    const server = app.getHttpServer();
+    const refresh = () =>
+      request(server).post('/api/v1/auth/refresh').set('X-Requested-With', 'kafala');
+    for (let i = 0; i < 6; i++) await refresh().expect(401); // no cookie: refused, but not rate limited
+    const res = await refresh().expect(429);
+    expect(res.body.error.status).toBe(429);
+    await request(server).get('/api/v1/health').expect(200);
+    await request(server).get('/api/v1/health').expect(200);
+    await request(server).get('/api/v1/health').expect(429);
+  });
+});
+
 describe('TRUST_PROXY (e2e)', () => {
   const run = async (trustProxy: string) => {
     process.env.TRUST_PROXY = trustProxy;

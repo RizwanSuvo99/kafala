@@ -16,7 +16,7 @@
 | 12 | Workers | done | `cd backend && npm run test:e2e`: 115 e2e pass across 11 files (incl. 16 new in workers.e2e-spec: pagination 20/4 pages, search, filters, iqamaStatus in SQL, remaining sort, validation messages, 403/409 field errors, code never reused, verified→entered, archive/restore + conflict, viewer 403, audit rows, activity); RED first (16 failed, 404); `npm test` 64 pass; lint + tsc clean. Archived view needs `workers:restore` |
 | 13 | Worker photos | done | `npm run test` 66 passed (13 files, incl. sniffImage unit); `npm run test:e2e` 125 passed incl. photos.e2e-spec (7 tests); lint clean |
 | 14 | Update Kafala amount | done | `PATCH /workers/:id/amount` (`workers:update-amount`): FOR UPDATE, 400 `fields.amount` 'Amount cannot be lower than the SAR <paid> already paid.' (shared `belowPaid` helper with PATCH), 409 archived, unchanged = 200 no audit, audits `worker.amount`. `cd backend && npm run test:e2e`: 131 passed (6 new amount tests); `npm test` 66 passed; lint + tsc clean; RED first (6 failed, 404) |
-| 15 | Payments | pending | |
+| 15 | Payments | done | `cd backend && npm run test:e2e`: 142 e2e pass across 14 files (11 new in payments.e2e-spec: create + plan.paid + audit, overpay message, field validation, Riyadh future-date with frozen clock, Idempotency-Key replay/409/400 + concurrent same key, two parallel 6000 -> one 201 + one 400, void/includeVoided, edit rules (voided/archived 409), 403s, list filters/sort/q escaping/totalAmount); RED first (11 failed, 404); `npm test` 66 pass; lint + tsc clean |
 | 16 | Expenses | pending | |
 | 17 | Dashboard aggregates | pending | |
 | 18 | Reports | pending | |

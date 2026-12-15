@@ -32,6 +32,8 @@ const toDate = (s: string) => new Date(`${s}T00:00:00Z`);
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const SORTS = { date: 'paidOn', amount: 'amount' };
 const FIELDS_MSG = 'Please correct the highlighted fields.';
+/** Archived workers (and their payments) are visible only with workers:restore. */
+const canSeeArchived = (u: AuthUser) => u.permissions.includes('workers:restore');
 
 export function toPaymentDto(p: Row) {
   return {
@@ -116,20 +118,34 @@ export class PaymentsService {
 
   // ------------------------------------------------------------------ reads
 
-  async get(key: string) {
-    return toPaymentDto(await this.find(this.prisma, key));
+  /** An archived worker's payment is hidden (404) from anyone without workers:restore, like the worker itself. */
+  async get(key: string, user: AuthUser) {
+    const row = await this.find(this.prisma, key);
+    if (!canSeeArchived(user)) {
+      const w = await this.prisma.worker.findUniqueOrThrow({ where: { id: row.workerId }, select: { archivedAt: true } });
+      if (w.archivedAt) throw new NotFoundException('Not found.');
+    }
+    return toPaymentDto(row);
   }
 
-  async list(q: PaymentQueryDto) {
+  /**
+   * Archived workers' payments are left out of the rows and meta.totalAmount (spec section 7: archived workers are
+   * excluded from lists and totals), so the figures match the dashboard and reports. Exception: a workerId filter
+   * naming an archived worker, for a caller with workers:restore (the Admin's archived profile page).
+   */
+  async list(q: PaymentQueryDto, user: AuthUser) {
     assertDateRange(q.from, q.to);
     const where: Prisma.Sql[] = [];
+    let includeArchived = false;
     if (q.workerId) {
       const w = await this.prisma.worker.findUnique({
         where: UUID.test(q.workerId) ? { id: q.workerId.toLowerCase() } : { code: q.workerId.toUpperCase() },
-        select: { id: true },
+        select: { id: true, archivedAt: true },
       });
       where.push(Prisma.sql`p.worker_id = ${w?.id ?? '00000000-0000-0000-0000-000000000000'}::uuid`);
+      includeArchived = !!w?.archivedAt && canSeeArchived(user);
     }
+    if (!includeArchived) where.push(Prisma.sql`w.archived_at IS NULL`);
     if (q.from) where.push(Prisma.sql`p.paid_on >= ${q.from}::date`);
     if (q.to) where.push(Prisma.sql`p.paid_on <= ${q.to}::date`);
     if (q.method) where.push(Prisma.sql`p.method = ${fromWire.method(q.method)}::payment_method`);
@@ -145,10 +161,11 @@ export class PaymentsService {
     const direction = Prisma.raw(dir === 'desc' ? 'DESC' : 'ASC');
     const [idRows, agg] = await Promise.all([
       this.prisma.$queryRaw<{ id: string }[]>`
-        SELECT p.id::text AS id FROM payments p ${cond}
+        SELECT p.id::text AS id FROM payments p JOIN workers w ON w.id = p.worker_id ${cond}
         ORDER BY ${col} ${direction}, p.code DESC LIMIT ${q.pageSize} OFFSET ${q.skip}`,
       this.prisma.$queryRaw<{ n: number; sum: Prisma.Decimal | null }[]>`
-        SELECT count(*)::int AS n, sum(p.amount) FILTER (WHERE p.voided_at IS NULL) AS sum FROM payments p ${cond}`,
+        SELECT count(*)::int AS n, sum(p.amount) FILTER (WHERE p.voided_at IS NULL) AS sum
+        FROM payments p JOIN workers w ON w.id = p.worker_id ${cond}`,
     ]);
     const ids = idRows.map((r) => r.id);
     const rows = await this.prisma.payment.findMany({ where: { id: { in: ids } }, include });
@@ -326,6 +343,9 @@ export class PaymentsService {
       await this.lock(tx, workerId);
       const cur = await this.find(tx, key);
       if (cur.voidedAt) throw new ConflictException('This payment is already voided.');
+      // Same rule as edit: an archived worker's balance is frozen until an admin restores the worker.
+      const w = await tx.worker.findUniqueOrThrow({ where: { id: workerId }, select: { archivedAt: true } });
+      if (w.archivedAt) throw new ConflictException('This worker is archived.');
       await tx.payment.update({
         where: { id: cur.id },
         data: { voidedAt: this.clock.now(), voidedById: me.id, voidReason: dto.reason, updatedById: me.id },

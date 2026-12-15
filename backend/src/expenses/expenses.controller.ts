@@ -18,16 +18,16 @@ export class ExpensesController {
 
   @Get()
   @RequirePermissions('expenses:read')
-  async list(@Query() q: ExpenseQueryDto) {
-    const { items, total, totalAmount } = await this.expenses.list(q);
+  async list(@CurrentUser() me: AuthUser, @Query() q: ExpenseQueryDto) {
+    const { items, total, totalAmount } = await this.expenses.list(q, me);
     const env = paginated(items, total, q);
     return { ...env, meta: { ...env.meta, totalAmount } };
   }
 
   @Get(':idOrCode')
   @RequirePermissions('expenses:read')
-  async get(@Param('idOrCode') key: string) {
-    return ok(await this.expenses.get(key));
+  async get(@CurrentUser() me: AuthUser, @Param('idOrCode') key: string) {
+    return ok(await this.expenses.get(key, me));
   }
 
   @Post()

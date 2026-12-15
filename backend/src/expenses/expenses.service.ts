@@ -22,6 +22,8 @@ const toDate = (s: string) => new Date(`${s}T00:00:00Z`);
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const SORTS = { date: 'incurredOn', amount: 'amount' };
 const FIELDS_MSG = 'Please correct the highlighted fields.';
+/** Archived workers (and their expenses) are visible only with workers:restore. */
+const canSeeArchived = (u: AuthUser) => u.permissions.includes('workers:restore');
 
 export function toExpenseDto(x: Row) {
   return {
@@ -60,20 +62,34 @@ export class ExpensesService {
     return row;
   }
 
-  async get(key: string) {
-    return toExpenseDto(await this.find(this.prisma, key));
+  /** An archived worker's expense is hidden (404) from anyone without workers:restore, like the worker itself. */
+  async get(key: string, user: AuthUser) {
+    const row = await this.find(this.prisma, key);
+    if (!canSeeArchived(user)) {
+      const w = await this.prisma.worker.findUniqueOrThrow({ where: { id: row.workerId }, select: { archivedAt: true } });
+      if (w.archivedAt) throw new NotFoundException('Not found.');
+    }
+    return toExpenseDto(row);
   }
 
-  async list(q: ExpenseQueryDto) {
+  /**
+   * Archived workers' expenses are left out of the rows and meta.totalAmount (spec section 7), except when a
+   * workerId filter names an archived worker and the caller has workers:restore (the Admin's archived profile).
+   * Edit and delete of an archived worker's expense stay allowed (by id; documented in API_DOCUMENTATION).
+   */
+  async list(q: ExpenseQueryDto, user: AuthUser) {
     assertDateRange(q.from, q.to);
     const where: Prisma.ExpenseWhereInput = { deletedAt: null };
+    let includeArchived = false;
     if (q.workerId) {
       const w = await this.prisma.worker.findUnique({
         where: UUID.test(q.workerId) ? { id: q.workerId.toLowerCase() } : { code: q.workerId.toUpperCase() },
-        select: { id: true },
+        select: { id: true, archivedAt: true },
       });
       where.workerId = w?.id ?? '00000000-0000-0000-0000-000000000000';
+      includeArchived = !!w?.archivedAt && canSeeArchived(user);
     }
+    if (!includeArchived) where.worker = { archivedAt: null };
     if (q.category) where.category = fromWire.category(q.category);
     if (q.status) where.status = fromWire.expenseStatus(q.status);
     if (q.from || q.to) where.incurredOn = { ...(q.from ? { gte: toDate(q.from) } : {}), ...(q.to ? { lte: toDate(q.to) } : {}) };

@@ -19,16 +19,16 @@ export class PaymentsController {
 
   @Get()
   @RequirePermissions('payments:read')
-  async list(@Query() q: PaymentQueryDto) {
-    const { items, total, totalAmount } = await this.payments.list(q);
+  async list(@CurrentUser() me: AuthUser, @Query() q: PaymentQueryDto) {
+    const { items, total, totalAmount } = await this.payments.list(q, me);
     const env = paginated(items, total, q);
     return { ...env, meta: { ...env.meta, totalAmount } };
   }
 
   @Get(':idOrCode')
   @RequirePermissions('payments:read')
-  async get(@Param('idOrCode') key: string) {
-    return ok(await this.payments.get(key));
+  async get(@CurrentUser() me: AuthUser, @Param('idOrCode') key: string) {
+    return ok(await this.payments.get(key, me));
   }
 
   @Post()

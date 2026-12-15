@@ -1,0 +1,63 @@
+# Kafala production stack. Copied to /opt/kafala/docker-compose.yml on the server; the app source
+# is a clone of this repo in /opt/kafala/app. Host nginx fronts it (deploy/nginx-kafala.conf).
+# Every published port is bound to 127.0.0.1 (Docker bypasses ufw); the database is not published.
+name: kafala
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: kafala_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      KAFALA_APP_PASSWORD: ${KAFALA_APP_PASSWORD:?set in .env}
+    volumes:
+      - kafala_pgdata:/var/lib/postgresql/data
+      - ./app/deploy/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d kafala"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 384m
+
+  api:
+    build: ./app/backend
+    image: kafala-api
+    container_name: kafala_api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0            # inside the container; published on 127.0.0.1 only
+      PORT: 4000
+      DATABASE_URL: postgresql://kafala_app:${KAFALA_APP_PASSWORD}@postgres:5432/kafala
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set in .env}
+      APP_URL: https://kafala.duckdns.org
+      CORS_ORIGINS: https://kafala.duckdns.org
+      REFRESH_COOKIE_SECURE: "true"
+      TRUST_PROXY: "1"
+      APP_TIMEZONE: Asia/Riyadh
+      ALLOW_SAMPLE_RESET: "false"
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@kafala.local}
+      SEED_ADMIN_NAME: Administrator
+    ports:
+      - "127.0.0.1:4006:4000"
+    mem_limit: 384m
+
+  web:
+    build: ./app
+    image: kafala-web
+    container_name: kafala_web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:3006:3000"
+    mem_limit: 384m
+
+volumes:
+  kafala_pgdata:

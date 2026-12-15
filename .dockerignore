@@ -1,0 +1,16 @@
+node_modules
+.next
+backend
+e2e
+tests
+playwright-report
+test-results
+docs
+deploy
+.superpowers
+.git
+.env
+.env.*
+!.env.example
+!.env.local.example
+*.md

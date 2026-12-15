@@ -12,7 +12,7 @@ vi.mock('next/link', async () => {
   return { default: ({ href, children, ...p }) => React.createElement('a', { href, ...p }, children) };
 });
 
-const { default: StoreProvider } = await import('@/components/StoreProvider');
+const { default: StoreProvider, useStore } = await import('@/components/StoreProvider');
 const { default: LoginPage } = await import('@/app/login/page');
 const { default: ForgotPage } = await import('@/app/forgot-password/page');
 const { default: ResetPage } = await import('@/app/reset-password/page');
@@ -55,17 +55,25 @@ afterEach(() => {
 describe('safeNext (open-redirect guard)', () => {
   it.each([
     ['/finance', '/finance'],
+    ['/finance?x=1#y', '/finance?x=1#y'],
     ['/worker/W01?tab=pay#x', '/worker/W01?tab=pay#x'],
     [null, '/'],
     ['', '/'],
     ['//evil.example', '/'],
+    ['//evil', '/'],
+    ['/\\evil', '/'],
     ['/\\evil.example', '/'],
+    ['https://evil', '/'],
     ['https://evil.example/x', '/'],
     ['javascript:alert(1)', '/'],
     ['finance', '/'],
+    ['/\t/evil.com', '/'],
+    ['/\n/evil.com', '/'],
+    ['/\r\n/evil.com', '/'],
+    ['/%2F%2Fevil', '/%2F%2Fevil'],
     ['/%2F/evil.example', '/%2F/evil.example'],
-    ['/\t/evil.example', '/'],
     ['/login', '/'],
+    ['/login?next=/x', '/'],
   ])('%s -> %s', (input, out) => expect(safeNext(input)).toBe(out));
 });
 
@@ -81,6 +89,27 @@ describe('login page', () => {
     expect(calls('POST /auth/login')[0][1].body).toBe(JSON.stringify({ email: 'a@b.c', password: 'secret-123' }));
   });
 
+  it('a slow startup refresh that answers 401 after a successful login does not sign the user out', async () => {
+    nav.search = 'next=/finance';
+    let releaseRefresh;
+    vi.stubGlobal('fetch', server({
+      'POST /auth/refresh': () => new Promise((r) => { releaseRefresh = r; }),
+      'POST /auth/login': () => json(200, { data: { accessToken: 'tok', user: USER } }),
+    }));
+    const Probe = () => <output data-testid="who">{useStore().session?.user?.fullName ?? 'none'}</output>;
+    inStore(<><LoginPage /><Probe /></>);
+    await vi.waitFor(() => expect(releaseRefresh).toBeTypeOf('function'));
+    type('Email', 'a@b.c');
+    type('Password', 'secret-123');
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(screen.getByTestId('who').textContent).toBe('Amal'));
+
+    releaseRefresh(json(401, { error: { status: 401, code: 'UNAUTHORIZED', message: 'Your session has ended. Please sign in again.' } }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByTestId('who').textContent).toBe('Amal');
+    expect(nav.replace).toHaveBeenCalledWith('/finance');
+  });
+
   it('ignores an off-site `next` and goes to /', async () => {
     nav.search = 'next=//evil.example';
     vi.stubGlobal('fetch', server({ 'POST /auth/login': () => json(200, { data: { accessToken: 'tok', user: USER } }) }));
@@ -91,14 +120,14 @@ describe('login page', () => {
     await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/'));
   });
 
-  it('a user who must change the password goes to /account?first=1', async () => {
+  it('a user who must change the password goes to /account?first=1, carrying next', async () => {
     nav.search = 'next=/finance';
     vi.stubGlobal('fetch', server({ 'POST /auth/login': () => json(200, { data: { accessToken: 'tok', user: { ...USER, mustChangePassword: true } } }) }));
     inStore(<LoginPage />);
     type('Email', 'a@b.c');
     type('Password', 'secret-123');
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/account?first=1'));
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/account?first=1&next=/finance'));
   });
 
   it('shows the server message, and the button is disabled while pending (one request on double click)', async () => {
@@ -117,9 +146,10 @@ describe('login page', () => {
     expect(nav.replace).not.toHaveBeenCalled();
   });
 
-  it('links to Forgot password?', () => {
+  it('links to Forgot password? and the email input is LTR', () => {
     vi.stubGlobal('fetch', server());
     inStore(<LoginPage />);
+    expect(screen.getByLabelText('Email').getAttribute('dir')).toBe('ltr');
     expect(screen.getByRole('link', { name: 'Forgot password?' }).getAttribute('href')).toBe('/forgot-password');
   });
 });
@@ -141,6 +171,7 @@ describe('forgot and reset pages', () => {
     type('Confirm new password', 'newpass1234');
     fireEvent.click(screen.getByRole('button', { name: 'Set new password' }));
     await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/login?reset=1'));
+    expect(nav.replace.mock.calls[0][0]).toBe('/reset-password'); // the token left the address bar first
     expect(calls('POST /auth/reset-password')[0][1].body).toBe(JSON.stringify({ token: 'abc123', newPassword: 'newpass1234' }));
   });
 
@@ -162,9 +193,9 @@ describe('account page', () => {
     ...routes,
   });
 
-  it('with ?first=1 shows the notice; changing the password refreshes the session and goes to /', async () => {
+  it('with ?first=1 shows the notice; changing the password refreshes the session and goes to next', async () => {
     nav.path = '/account';
-    nav.search = 'first=1';
+    nav.search = 'first=1&next=/finance';
     let refreshUser = { ...USER, mustChangePassword: true };
     vi.stubGlobal('fetch', server({
       'POST /auth/refresh': () => json(200, { data: { accessToken: 'tok', user: refreshUser } }),
@@ -176,9 +207,25 @@ describe('account page', () => {
     type('New password', 'newpass1234');
     type('Confirm new password', 'newpass1234');
     fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
-    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/'));
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/finance'));
     expect(calls('POST /auth/change-password')).toHaveLength(1);
     expect(calls('POST /auth/refresh').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('after a forced change an off-site next is ignored', async () => {
+    nav.search = 'first=1&next=//evil.example';
+    let refreshUser = { ...USER, mustChangePassword: true };
+    vi.stubGlobal('fetch', server({
+      'POST /auth/refresh': () => json(200, { data: { accessToken: 'tok', user: refreshUser } }),
+      'POST /auth/change-password': () => { refreshUser = { ...USER, mustChangePassword: false }; return json(204); },
+    }));
+    inStore(<AccountPage />);
+    await screen.findByText(/Choose a new password before you continue/);
+    type('Current password', 'oldpass1234');
+    type('New password', 'newpass1234');
+    type('Confirm new password', 'newpass1234');
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/'));
   });
 
   it('shows a server field error under the matching input', async () => {

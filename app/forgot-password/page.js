@@ -38,7 +38,7 @@ export default function ForgotPasswordPage() {
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
           <p className="text-sm text-stone-600">{t('Enter your email and we will send you a link to reset your password.')}</p>
           <Field label="Email" error={error?.fields?.email && t(error.fields.email)}>
-            <input type="email" autoComplete="username" required className={inputClass} value={email} aria-invalid={Boolean(error?.fields?.email)} onChange={(e) => setEmail(e.target.value)} />
+            <input type="email" dir="ltr" autoComplete="username" required className={inputClass} value={email} aria-invalid={Boolean(error?.fields?.email)} onChange={(e) => setEmail(e.target.value)} />
           </Field>
           {error && !error.fields?.email && <p role="alert" className="text-sm text-red-700">{t(error.message)}</p>}
           <Button type="submit" variant="primary" disabled={pending || !email}>{pending ? t('Sending…') : t('Send reset link')}</Button>

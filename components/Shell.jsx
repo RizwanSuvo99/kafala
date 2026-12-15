@@ -1,10 +1,11 @@
 'use client';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from './StoreProvider';
 import { Button, Flag, LanguageSwitch } from './ui';
 import { PERMS, ROLE_LABELS } from '@/lib/permissions';
+import { firstLoginUrl, withNext } from '@/lib/safeNext';
 
 /** Pages that render without the sidebar and without a session. */
 export const PUBLIC_PATHS = ['/login', '/forgot-password', '/reset-password'];
@@ -15,8 +16,6 @@ const BOTTOM = [
   ['/users', 'Users', null, PERMS.USERS_MANAGE], ['/audit', 'Audit', null, PERMS.AUDIT_READ],
 ];
 
-/** `/login?next=<path>`, keeping slashes readable (the login page validates the value with safeNext). */
-const loginUrl = (path) => `/login?next=${encodeURIComponent(path).replace(/%2F/g, '/')}`;
 
 const Loading = ({ t }) => <p className="py-20 text-center text-stone-500">{t('Loading records')}…</p>;
 
@@ -34,8 +33,9 @@ function Gate({ path, children }) {
 
   useEffect(() => {
     if (!sessionReady) return;
-    if (!user) router.replace(signedOut ? '/login' : loginUrl(path + window.location.search));
-    else if (mustChange) router.replace('/account?first=1');
+    const here = path + window.location.search;
+    if (!user) router.replace(signedOut ? '/login' : withNext('/login', here));
+    else if (mustChange) router.replace(firstLoginUrl(here));
   }, [sessionReady, user, mustChange, signedOut, path, router]);
 
   if (sessionError && !sessionReady) {
@@ -52,11 +52,16 @@ function Frame({ path, children }) {
   const { t, session, can, logout, nationalities, company, hasSampleData } = useStore();
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const menuButton = useRef(null);
   const user = session.user;
 
   useEffect(() => {
     if (!open) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      menuButton.current?.focus(); // return focus to the control that opened the drawer
+    };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [open]);
@@ -89,7 +94,7 @@ function Frame({ path, children }) {
       </aside>
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-3 border-b border-stone-200 px-4 py-2.5 sm:px-6">
-          <button type="button" aria-expanded={open} className="rounded-md border border-stone-300 px-3 py-1.5 text-sm lg:invisible" onClick={() => setOpen(true)}>☰ {t('Menu')}</button>
+          <button type="button" ref={menuButton} aria-expanded={open} className="rounded-md border border-stone-300 px-3 py-1.5 text-sm lg:invisible" onClick={() => setOpen(true)}>☰ {t('Menu')}</button>
           <div className="flex min-w-0 items-center gap-3">
             <Link href="/account" className="min-w-0 text-end text-sm leading-tight hover:text-brand-800">
               <span className="block truncate font-medium text-stone-900">{user.fullName}</span>

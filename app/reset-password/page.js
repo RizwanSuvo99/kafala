@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useStore } from '@/components/StoreProvider';
 import { AuthFrame, Button, Field, inputClass } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -10,7 +10,12 @@ import { PASSWORD_RULE_MESSAGE, checkNewPassword } from '@/lib/password';
 function ResetForm() {
   const { t } = useStore();
   const router = useRouter();
-  const token = useSearchParams().get('token') || '';
+  const params = useSearchParams();
+  // Read the token once, then drop it from the address bar (history, Referer, shoulder-surfing).
+  const [token] = useState(() => params.get('token') || '');
+  useEffect(() => {
+    if (params.get('token')) router.replace('/reset-password');
+  }, [params, router]);
   const [values, setValues] = useState({ newPassword: '', confirm: '' });
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState('');

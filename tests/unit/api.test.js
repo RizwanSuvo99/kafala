@@ -226,6 +226,29 @@ describe('api client', () => {
     expect(refreshCalls(fetchMock)).toHaveLength(2);
   });
 
+  it('setAccessToken (login) during an in-flight refresh: its late answer does not replace or clear the new token', async () => {
+    const { refreshSession, setAccessToken, getAccessToken } = await loadApi();
+    let release;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => new Promise((r) => { release = r; })));
+
+    const p = refreshSession();
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    setAccessToken('from-login');
+    release(refreshed('late'));
+
+    expect(await p).toBeNull();
+    expect(getAccessToken()).toBe('from-login');
+  });
+
+  it.each([502, 503, 504])('a %i from /auth/refresh is offline (ApiError status 0), not signed out', async (status) => {
+    const { refreshSession, ApiError } = await loadApi();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('Bad gateway', { status })));
+
+    const err = await refreshSession().catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(0);
+  });
+
   it('a shared result from before this call started waiting is not reused', async () => {
     const tab1 = await loadApi();
     const tab2 = await loadApi();

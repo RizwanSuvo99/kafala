@@ -39,13 +39,20 @@ export default function StoreProvider({ children }) {
     }
   }, []);
 
+  // Bumped by every explicit session change (login, logout, password change). A restore started in an older
+  // generation drops its answer, so a slow startup /auth/refresh (401 -> null) cannot wipe a login made meanwhile.
+  const generation = useRef(0);
+
   const restore = useCallback(async () => {
+    const gen = generation.current;
     setSessionError(null);
     try {
       const result = await refreshSession();
+      if (gen !== generation.current) return;
       adopt(result?.user ?? null);
       setSessionReady(true);
     } catch (err) {
+      if (gen !== generation.current) return;
       setSessionError(err); // offline: keep sessionReady false and offer a retry
     }
   }, [adopt]);
@@ -86,7 +93,7 @@ export default function StoreProvider({ children }) {
   const value = useMemo(() => {
     const t = (s, vars = {}) => Object.entries(vars).reduce((out, [k, v]) => out.replace(`{${k}}`, v), (lang === 'ar' && ar[s]) || s);
     const notify = (msg) => { clearTimeout(timer.current); setToast(msg); timer.current = setTimeout(() => setToast(''), 3000); };
-    const endHere = () => { clearSession(); setSignedOut(true); setSession(null); setSessionReady(true); };
+    const endHere = () => { generation.current += 1; clearSession(); setSignedOut(true); setSession(null); setSessionReady(true); };
     return {
       t, lang,
       setLang: (l) => {
@@ -104,7 +111,8 @@ export default function StoreProvider({ children }) {
       can: (perm) => canUser(user, perm),
       login: async (email, password) => {
         const { data } = await api.post('/auth/login', { email, password });
-        setAccessToken(data.accessToken);
+        generation.current += 1;
+        setAccessToken(data.accessToken); // also invalidates any refresh still in flight (api epoch)
         setSignedOut(false);
         adopt(data.user);
         setSessionReady(true);
@@ -125,6 +133,7 @@ export default function StoreProvider({ children }) {
         await api.post('/auth/change-password', { currentPassword, newPassword });
         const result = await refreshSession(stale);
         if (!result) { endHere(); return null; }
+        generation.current += 1;
         adopt(result.user);
         return result.user;
       },

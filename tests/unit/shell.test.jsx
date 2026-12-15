@@ -70,11 +70,11 @@ describe('Shell auth gate', () => {
     expect(screen.queryByText('page body')).toBeNull();
   });
 
-  it('a user who must change the password is sent to /account?first=1', async () => {
+  it('a user who must change the password is sent to /account?first=1, carrying next', async () => {
     nav.path = '/workers';
     vi.stubGlobal('fetch', server({ ...ADMIN, mustChangePassword: true }));
     renderShell();
-    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/account?first=1'));
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/account?first=1&next=/workers'));
     expect(screen.queryByText('page body')).toBeNull();
   });
 
@@ -120,13 +120,16 @@ describe('Shell navigation and header', () => {
     expect(screen.queryByRole('link', { name: 'Indian Workers' })).toBeNull();
   });
 
-  it('Escape closes the drawer', async () => {
+  it('Escape closes the drawer and returns focus to the Menu button', async () => {
     vi.stubGlobal('fetch', server(ADMIN));
     renderShell();
-    fireEvent.click(await screen.findByRole('button', { name: /Menu/ }));
+    const menu = await screen.findByRole('button', { name: /Menu/ });
+    fireEvent.click(menu);
     expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy();
+    screen.getByRole('link', { name: 'Dashboard' }).focus();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    expect(document.activeElement).toBe(menu);
   });
 
   it('on /worker/W01 "All Workers" has aria-current="page"', async () => {

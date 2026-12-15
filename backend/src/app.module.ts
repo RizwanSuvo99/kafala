@@ -16,6 +16,7 @@ import { UsersModule } from './users/users.module.js';
 import { CompanyModule } from './company/company.module.js';
 import { SettingsModule } from './settings/settings.module.js';
 import { NationalitiesModule } from './nationalities/nationalities.module.js';
+import { WorkersModule } from './workers/workers.module.js';
 
 @Module({
   imports: [
@@ -47,6 +48,7 @@ import { NationalitiesModule } from './nationalities/nationalities.module.js';
     SettingsModule,
     CompanyModule,
     NationalitiesModule,
+    WorkersModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

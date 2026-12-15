@@ -124,10 +124,18 @@ export class WorkersService {
     return w;
   }
 
+  // Every query here runs one at a time: db may be a transaction client, whose single pg connection would queue
+  // parallel queries (deprecated in pg@9). Prisma loads `include` relations in parallel, so they are read one by one.
   private async load(db: Tx | PrismaService, id: string) {
-    const row = await db.worker.findUnique({ where: { id }, include });
-    if (!row) throw new NotFoundException('Not found.');
-    const [plan, ctx] = await Promise.all([this.plans.forWorker(db as Tx, id), this.ctx(db)]);
+    const w = await db.worker.findUnique({ where: { id } });
+    if (!w) throw new NotFoundException('Not found.');
+    const verifiedBy = w.verifiedById
+      ? await db.user.findUnique({ where: { id: w.verifiedById }, select: include.verifiedBy.select })
+      : null;
+    const photo = await db.workerPhoto.findUnique({ where: { workerId: id }, select: include.photo.select });
+    const row: WorkerRow = { ...w, verifiedBy, photo };
+    const plan = await this.plans.forWorker(db as Tx, id);
+    const ctx = await this.ctx(db);
     return toWorkerDto(row, plan, ctx);
   }
 

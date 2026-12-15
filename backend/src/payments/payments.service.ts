@@ -70,6 +70,21 @@ export class PaymentsService {
     return new BadRequestException({ message: FIELDS_MSG, fields });
   }
 
+  /**
+   * Reads one payment with its relations, one query at a time. Prisma loads `include` relations in parallel, and
+   * inside a transaction they all go to the same pg connection, which queues them (deprecated in pg@9).
+   */
+  private async loadRow(db: Tx | PrismaService, where: Prisma.PaymentWhereUniqueInput): Promise<Row | null> {
+    const p = await db.payment.findUnique({ where });
+    if (!p) return null;
+    const worker = await db.worker.findUniqueOrThrow({ where: { id: p.workerId }, select: include.worker.select });
+    const user = (id: string | null) =>
+      id ? db.user.findUnique({ where: { id }, select: include.createdBy.select }) : Promise.resolve(null);
+    const createdBy = await user(p.createdById);
+    const voidedBy = await user(p.voidedById);
+    return { ...p, worker, createdBy, voidedBy };
+  }
+
   /** Same row lock PATCH /workers/:id/amount takes, so balance checks serialise per worker. */
   private async lock(tx: Tx, workerId: string): Promise<void> {
     await tx.$queryRaw`SELECT id FROM workers WHERE id = ${workerId}::uuid FOR UPDATE`;
@@ -94,10 +109,7 @@ export class PaymentsService {
   }
 
   private async find(db: Tx | PrismaService, key: string): Promise<Row> {
-    const row = await db.payment.findUnique({
-      where: UUID.test(key) ? { id: key.toLowerCase() } : { code: key.toUpperCase() },
-      include,
-    });
+    const row = await this.loadRow(db, UUID.test(key) ? { id: key.toLowerCase() } : { code: key.toUpperCase() });
     if (!row) throw new NotFoundException('Not found.');
     return row;
   }
@@ -184,7 +196,7 @@ export class PaymentsService {
         await this.lock(tx, worker.id);
         // A concurrent request with the same key may have committed while we waited for the lock.
         if (key) {
-          const existing = await tx.payment.findUnique({ where: { idempotencyKey: key }, include });
+          const existing = await this.loadRow(tx, { idempotencyKey: key });
           if (existing) {
             if (!this.same(existing, worker.id, dto, me.id)) {
               throw new ConflictException('This request was already used with different details.');
@@ -202,7 +214,7 @@ export class PaymentsService {
         if (future) errors.date = future;
         if (Object.keys(errors).length) throw this.fieldError(errors);
 
-        const row = await tx.payment.create({
+        const { id } = await tx.payment.create({
           data: {
             workerId: w.id,
             amount,
@@ -214,8 +226,9 @@ export class PaymentsService {
             createdById: me.id,
             updatedById: me.id,
           },
-          include,
+          select: { id: true },
         });
+        const row = (await this.loadRow(tx, { id }))!;
         await this.audit.record(tx, {
           actorId: me.id,
           action: 'payment.created',
@@ -281,7 +294,7 @@ export class PaymentsService {
       track('note', cur.note, next.note);
       if (Object.keys(changes).length === 0) return toPaymentDto(cur);
 
-      const row = await tx.payment.update({
+      await tx.payment.update({
         where: { id: cur.id },
         data: {
           amount: next.amount,
@@ -291,8 +304,9 @@ export class PaymentsService {
           note: next.note,
           updatedById: me.id,
         },
-        include,
+        select: { id: true },
       });
+      const row = (await this.loadRow(tx, { id: cur.id }))!;
       await this.audit.record(tx, {
         actorId: me.id,
         action: 'payment.updated',
@@ -312,11 +326,12 @@ export class PaymentsService {
       await this.lock(tx, workerId);
       const cur = await this.find(tx, key);
       if (cur.voidedAt) throw new ConflictException('This payment is already voided.');
-      const row = await tx.payment.update({
+      await tx.payment.update({
         where: { id: cur.id },
         data: { voidedAt: this.clock.now(), voidedById: me.id, voidReason: dto.reason, updatedById: me.id },
-        include,
+        select: { id: true },
       });
+      const row = (await this.loadRow(tx, { id: cur.id }))!;
       await this.audit.record(tx, {
         actorId: me.id,
         action: 'payment.voided',

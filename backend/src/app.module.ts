@@ -19,6 +19,7 @@ import { NationalitiesModule } from './nationalities/nationalities.module.js';
 import { WorkersModule } from './workers/workers.module.js';
 import { ExpensesModule } from './expenses/expenses.module.js';
 import { PaymentsModule } from './payments/payments.module.js';
+import { DashboardModule } from './dashboard/dashboard.module.js';
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { PaymentsModule } from './payments/payments.module.js';
     WorkersModule,
     PaymentsModule,
     ExpensesModule,
+    DashboardModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

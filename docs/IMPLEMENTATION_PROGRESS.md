@@ -18,7 +18,7 @@
 | 14 | Update Kafala amount | done | `PATCH /workers/:id/amount` (`workers:update-amount`): FOR UPDATE, 400 `fields.amount` 'Amount cannot be lower than the SAR <paid> already paid.' (shared `belowPaid` helper with PATCH), 409 archived, unchanged = 200 no audit, audits `worker.amount`. `cd backend && npm run test:e2e`: 131 passed (6 new amount tests); `npm test` 66 passed; lint + tsc clean; RED first (6 failed, 404) |
 | 15 | Payments | done | `cd backend && npm run test:e2e`: 142 e2e pass across 14 files (11 new in payments.e2e-spec: create + plan.paid + audit, overpay message, field validation, Riyadh future-date with frozen clock, Idempotency-Key replay/409/400 + concurrent same key, two parallel 6000 -> one 201 + one 400, void/includeVoided, edit rules (voided/archived 409), 403s, list filters/sort/q escaping/totalAmount); RED first (11 failed, 404); `npm test` 66 pass; lint + tsc clean |
 | 16 | Expenses | done | `cd backend && npm run test:e2e`: 150 e2e pass across 15 files (6 new in expenses.e2e-spec: HR create/update + Planned->Paid + audit, validation messages, 403s/204 delete, soft delete excluded from list/totals/activity + 404, archived-worker 409, list filters/sort/totalAmount/from>to 400); RED first (10 failed incl. payments polish); `npm test` 66 pass; lint + tsc clean. Folded in payments polish: lowercase Idempotency-Key, void returns 200, from>to 400, `q` search now one SQL query (no unbounded IN list) |
-| 17 | Dashboard aggregates | pending | |
+| 17 | Dashboard aggregates | done | `npm run test` 66 pass; `npm run test:e2e` 157 pass (dashboard 7); lint clean |
 | 18 | Reports | pending | |
 | 19 | Admin backup, import and sample reset | pending | |
 | 20 | RBAC matrix test | pending | |

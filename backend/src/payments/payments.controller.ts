@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import type { AuthUser } from '../auth/auth-user.js';
@@ -52,6 +52,7 @@ export class PaymentsController {
   }
 
   @Post(':idOrCode/void')
+  @HttpCode(200)
   @RequirePermissions('payments:void')
   async void(@CurrentUser() me: AuthUser, @Param('idOrCode') key: string, @Body() dto: VoidPaymentDto, @Req() req: Request) {
     return ok(await this.payments.void(me, key, dto, req.ip ?? null));

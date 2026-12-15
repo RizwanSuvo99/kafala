@@ -132,6 +132,14 @@ describe('Payments (e2e)', () => {
     expect(await prisma.payment.count({ where: { workerId } })).toBe(1);
   });
 
+  it('Idempotency-Key is case-insensitive: an upper-case replay returns the stored payment', async () => {
+    const key = randomUUID();
+    const first = await post(pay(), finance, { 'Idempotency-Key': key }).expect(201);
+    const again = await post(pay(), finance, { 'Idempotency-Key': key.toUpperCase() }).expect(201);
+    expect(again.body.data.id).toBe(first.body.data.id);
+    expect(await prisma.payment.count({ where: { workerId } })).toBe(1);
+  });
+
   it('two parallel 6000 payments against a remaining of 6000: exactly one succeeds', async () => {
     const rs = await Promise.all([1, 2].map(() => post(pay({ amount: 6000 }))));
     expect(rs.map((r) => r.status).sort((a, b) => a - b)).toEqual([201, 400]);
@@ -145,7 +153,7 @@ describe('Payments (e2e)', () => {
     const short = await api().post(`/api/v1/payments/${a.id}/void`).set(auth(finance)).send({ reason: 'x' }).expect(400);
     expect(short.body.error.fields.reason).toBeDefined();
     await api().post(`/api/v1/payments/${a.id}/void`).set(auth(hr)).send({ reason: 'Entered twice' }).expect(403);
-    const v = await api().post(`/api/v1/payments/${a.id}/void`).set(auth(finance)).send({ reason: '  Entered twice  ' }).expect(201);
+    const v = await api().post(`/api/v1/payments/${a.id}/void`).set(auth(finance)).send({ reason: '  Entered twice  ' }).expect(200);
     expect(v.body.data.voidReason).toBe('Entered twice');
     expect(v.body.data.voidedAt).toBeTruthy();
     expect(v.body.data.voidedBy.fullName).toBe('Test finance');
@@ -185,7 +193,7 @@ describe('Payments (e2e)', () => {
     await post(pay()).expect(409);
     await prisma.worker.update({ where: { id: workerId }, data: { archivedAt: null } });
 
-    await api().post(`/api/v1/payments/${a.id}/void`).set(auth(finance)).send({ reason: 'Wrong worker' }).expect(201);
+    await api().post(`/api/v1/payments/${a.id}/void`).set(auth(finance)).send({ reason: 'Wrong worker' }).expect(200);
     const voided = await patch(a.id, { amount: 10 }).expect(409);
     expect(voided.body.error.message).toBe('A voided payment cannot be edited.');
   });
@@ -219,6 +227,8 @@ describe('Payments (e2e)', () => {
     expect(dates(await get('q=100%25'))).toEqual(['2026-12-01']);
     expect(dates(await get('q=%25'))).toEqual(['2026-12-01']);
     expect(dates(await get('q=p000002'))).toEqual(['2026-12-05']);
+    const range = await api().get('/api/v1/payments?from=2026-12-09&to=2026-12-01').set(auth(viewer)).expect(400);
+    expect(range.body.error.fields.to).toBe('The end date must be on or after the start date.');
     await api().get('/api/v1/payments?sort=bogus').set(auth(viewer)).expect(400);
     await api().get('/api/v1/payments?method=Bitcoin').set(auth(viewer)).expect(400);
     // by worker code too

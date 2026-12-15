@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Inject, Injectable, NotFoundExc
 import { ConfigService } from '@nestjs/config';
 import type { AuthUser } from '../auth/auth-user.js';
 import { AuditService } from '../audit/audit.service.js';
+import { assertDateRange } from '../common/date-range.js';
 import { CLOCK, type Clock } from '../common/clock.js';
 import { todayIn } from '../common/dates.js';
 import { parseSort } from '../common/dto/list-query.dto.js';
@@ -108,33 +109,40 @@ export class PaymentsService {
   }
 
   async list(q: PaymentQueryDto) {
-    const where: Prisma.PaymentWhereInput = {};
+    assertDateRange(q.from, q.to);
+    const where: Prisma.Sql[] = [];
     if (q.workerId) {
       const w = await this.prisma.worker.findUnique({
         where: UUID.test(q.workerId) ? { id: q.workerId.toLowerCase() } : { code: q.workerId.toUpperCase() },
         select: { id: true },
       });
-      where.workerId = w?.id ?? '00000000-0000-0000-0000-000000000000';
+      where.push(Prisma.sql`p.worker_id = ${w?.id ?? '00000000-0000-0000-0000-000000000000'}::uuid`);
     }
-    if (q.from || q.to) where.paidOn = { ...(q.from ? { gte: toDate(q.from) } : {}), ...(q.to ? { lte: toDate(q.to) } : {}) };
-    if (q.method) where.method = fromWire.method(q.method);
-    if (q.includeVoided !== true) where.voidedAt = null;
+    if (q.from) where.push(Prisma.sql`p.paid_on >= ${q.from}::date`);
+    if (q.to) where.push(Prisma.sql`p.paid_on <= ${q.to}::date`);
+    if (q.method) where.push(Prisma.sql`p.method = ${fromWire.method(q.method)}::payment_method`);
+    if (q.includeVoided !== true) where.push(Prisma.sql`p.voided_at IS NULL`);
     const term = q.q?.trim();
     if (term) {
-      // Prisma's `contains` does not escape LIKE wildcards, so match in SQL with an explicit escape.
-      const hits = await this.prisma.$queryRaw<{ id: string }[]>`
-        SELECT id::text AS id FROM payments
-        WHERE reference ILIKE ${`%${escapeLike(term)}%`} ESCAPE '\\' OR upper(code) = upper(${term})`;
-      where.id = { in: hits.map((h) => h.id) };
+      // Matched in SQL (one query, no id list) with an explicit LIKE escape for user-typed wildcards.
+      where.push(Prisma.sql`(p.reference ILIKE ${`%${escapeLike(term)}%`} ESCAPE '\\' OR upper(p.code) = upper(${term}))`);
     }
+    const cond = where.length ? Prisma.sql`WHERE ${Prisma.join(where, ' AND ')}` : Prisma.empty;
     const [[field, dir]] = Object.entries(parseSort(q.sort, SORTS, { paidOn: 'desc' }));
-    const orderBy: Prisma.PaymentOrderByWithRelationInput[] = [{ [field]: dir }, { code: 'desc' }];
-    const [rows, total, sum] = await Promise.all([
-      this.prisma.payment.findMany({ where, include, orderBy, skip: q.skip, take: q.pageSize }),
-      this.prisma.payment.count({ where }),
-      this.prisma.payment.aggregate({ where: { ...where, voidedAt: null }, _sum: { amount: true } }),
+    const col = Prisma.raw(field === 'amount' ? 'p.amount' : 'p.paid_on');
+    const direction = Prisma.raw(dir === 'desc' ? 'DESC' : 'ASC');
+    const [idRows, agg] = await Promise.all([
+      this.prisma.$queryRaw<{ id: string }[]>`
+        SELECT p.id::text AS id FROM payments p ${cond}
+        ORDER BY ${col} ${direction}, p.code DESC LIMIT ${q.pageSize} OFFSET ${q.skip}`,
+      this.prisma.$queryRaw<{ n: number; sum: Prisma.Decimal | null }[]>`
+        SELECT count(*)::int AS n, sum(p.amount) FILTER (WHERE p.voided_at IS NULL) AS sum FROM payments p ${cond}`,
     ]);
-    return { items: rows.map(toPaymentDto), total, totalAmount: sum._sum.amount?.toNumber() ?? 0 };
+    const ids = idRows.map((r) => r.id);
+    const rows = await this.prisma.payment.findMany({ where: { id: { in: ids } }, include });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const items = ids.map((id) => byId.get(id)).filter((r): r is Row => !!r).map(toPaymentDto);
+    return { items, total: agg[0]?.n ?? 0, totalAmount: agg[0]?.sum ? Number(agg[0].sum) : 0 };
   }
 
   // ----------------------------------------------------------------- writes
@@ -162,6 +170,7 @@ export class PaymentsService {
 
   async create(me: AuthUser, dto: CreatePaymentDto, key: string | undefined, ip: string | null) {
     if (key !== undefined && !UUID.test(key)) throw new BadRequestException('Idempotency-Key must be a UUID.');
+    key = key?.toLowerCase();
     const worker = await this.workers.resolve(this.prisma, dto.workerId).catch((e: unknown) => {
       if (e instanceof NotFoundException) throw this.fieldError({ workerId: PM.worker });
       throw e;

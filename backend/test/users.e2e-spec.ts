@@ -76,6 +76,20 @@ describe('Users (e2e)', () => {
     await api().get('/api/v1/users?sort=passwordHash').set(auth(token)).expect(400);
   });
 
+  it('searches wildcards literally (a_b found by q=a_b, not by q=a%b)', async () => {
+    const { token } = await loginAs(app, 'admin');
+    await api()
+      .post('/api/v1/users')
+      .set(auth(token))
+      .send({ email: 'wild@test.local', fullName: 'a_b', role: 'viewer' })
+      .expect(201);
+    const total = async (q: string) =>
+      (await api().get(`/api/v1/users?q=${encodeURIComponent(q)}`).set(auth(token)).expect(200)).body.meta.total;
+    expect(await total('a_b')).toBe(1);
+    expect(await total('a%b')).toBe(0);
+    expect(await total('axb')).toBe(0);
+  });
+
   it('creates a user with a generated temporary password, returned once', async () => {
     const { token } = await loginAs(app, 'admin');
     const res = await api()

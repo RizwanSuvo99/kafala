@@ -81,18 +81,20 @@ export class UsersService {
   ) {}
 
   async list(q: UsersQueryDto) {
-    const term = q.q ? escapeLike(q.q) : undefined;
+    const term = q.q?.trim();
+    // Matched in SQL with an explicit ESCAPE (Prisma `contains` doubles backslashes, so a literal %/_ would never match).
+    const matchIds = term
+      ? (
+          await this.prisma.$queryRaw<{ id: string }[]>`
+            SELECT id::text AS id FROM users
+            WHERE email::text ILIKE ${`%${escapeLike(term)}%`} ESCAPE '\\'
+               OR full_name ILIKE ${`%${escapeLike(term)}%`} ESCAPE '\\'`
+        ).map((r) => r.id)
+      : undefined;
     const where: Prisma.UserWhereInput = {
       ...(q.role ? { role: { key: q.role } } : {}),
       ...(q.status ? { status: q.status } : {}),
-      ...(term
-        ? {
-            OR: [
-              { email: { contains: term, mode: 'insensitive' } },
-              { fullName: { contains: term, mode: 'insensitive' } },
-            ],
-          }
-        : {}),
+      ...(matchIds ? { id: { in: matchIds } } : {}),
     };
     const sorted = parseSort(q.sort, SORTS, { fullName: 'asc' });
     const orderBy: Prisma.UserOrderByWithRelationInput[] = [

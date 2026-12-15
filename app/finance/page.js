@@ -2,16 +2,18 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useStore } from '@/components/StoreProvider';
-import { Badge, Button, Card, Confirm, PageHeader } from '@/components/ui';
+import { Button, Card, PageHeader } from '@/components/ui';
+import ExpenseTable from '@/components/ExpenseTable';
 import { AmountForm, ExpenseForm, PaymentForm } from '@/components/forms';
 import { MONTHLY, planOf, totals } from '@/lib/finance';
+import { PERMS } from '@/lib/permissions';
 
 export default function Finance() {
-  const { t, db, money, deleteExpense } = useStore();
+  const { t, db, money, can } = useStore();
   const [dialog, setDialog] = useState(null);
+  const [expenseKey, setExpenseKey] = useState(0);
   const sum = totals(db);
   const close = () => setDialog(null);
-  const expenseTotal = db.expenses.reduce((s, x) => s + Number(x.amount), 0);
   const head = (cols) => <thead className="text-stone-500"><tr>{cols.map((h) => <th key={h} className="py-2 pe-4 font-medium">{t(h)}</th>)}</tr></thead>;
   return <>
     <PageHeader title={t('Financial Management')} />
@@ -31,18 +33,10 @@ export default function Finance() {
     </Card>
     <Card title={t('Company-side expenses')} action={<Button variant="primary" onClick={() => setDialog({ type: 'expense' })}>+ {t('Add expense')}</Button>}>
       <p className="mb-3 max-w-3xl text-sm text-stone-600">{t('Record lawful employer-paid fees and other costs here. They are kept apart from the Kafala balance. Amounts are as entered by the administrator and are not verified government rates.')}</p>
-      {db.expenses.length === 0 ? <p className="text-sm text-stone-600">{t('No company expenses recorded.')}</p> : <>
-        <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-sm tabular-nums">
-          {head(['Date', 'Worker', 'Category', 'Amount', 'Status', 'Note', 'Actions'])}
-          <tbody>{db.expenses.map((x) => <tr key={x.id} className="border-t border-stone-100"><td className="py-2 pe-4" dir="ltr">{x.date}</td><td className="pe-4">{db.workers.find((w) => w.id === x.workerId)?.name}</td>
-            <td className="pe-4">{t(x.category)}</td><td className="pe-4 font-semibold">{money(x.amount)}</td><td className="pe-4"><Badge status={x.status} /></td><td className="pe-4"><bdi>{x.note || '-'}</bdi></td>
-            <td><button type="button" className="text-red-700 underline" onClick={() => setDialog({ type: 'delete', x })}>{t('Delete')}</button></td></tr>)}</tbody>
-        </table></div>
-        <p className="mt-3 text-sm">{t('Total expenses')}: <b className="tabular-nums">{money(expenseTotal)}</b></p></>}
+      <ExpenseTable query={{}} canDelete={can(PERMS.EXPENSES_DELETE)} reloadKey={expenseKey} />
     </Card>
     {dialog?.type === 'amount' && <AmountForm worker={dialog.w} onClose={close} />}
     {dialog?.type === 'pay' && <PaymentForm worker={dialog.w} onClose={close} />}
-    {dialog?.type === 'expense' && <ExpenseForm onClose={close} />}
-    {dialog?.type === 'delete' && <Confirm title={t('Delete this expense?')} message={`${t(dialog.x.category)} · ${money(dialog.x.amount)}`} onConfirm={() => deleteExpense(dialog.x.id)} onClose={close} />}
+    {dialog?.type === 'expense' && <ExpenseForm mode="create" onClose={close} onSaved={() => setExpenseKey((n) => n + 1)} />}
   </>;
 }

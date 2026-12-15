@@ -15,7 +15,7 @@ export const Flag = ({ code, className = 'h-4' }) => (
 const TONES = {
   Active: 'bg-emerald-50 text-emerald-800 ring-emerald-600/30', Valid: 'bg-emerald-50 text-emerald-800 ring-emerald-600/30', Paid: 'bg-emerald-50 text-emerald-800 ring-emerald-600/30',
   Pending: 'bg-orange-50 text-orange-800 ring-orange-600/30', 'Expiring soon': 'bg-orange-50 text-orange-800 ring-orange-600/30', 'Part paid': 'bg-orange-50 text-orange-800 ring-orange-600/30', Planned: 'bg-orange-50 text-orange-800 ring-orange-600/30',
-  Expired: 'bg-red-50 text-red-800 ring-red-600/30',
+  Expired: 'bg-red-50 text-red-800 ring-red-600/30', Voided: 'bg-red-50 text-red-800 ring-red-600/30',
   Completed: 'bg-blue-50 text-blue-800 ring-blue-600/30',
 };
 export function Badge({ status }) {

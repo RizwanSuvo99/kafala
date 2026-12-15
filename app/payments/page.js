@@ -15,6 +15,6 @@ export default function Payments() {
         <option value="">{t('All workers')}</option>{db.workers.map((w) => <option key={w.id} value={w.id}>{w.name} ({w.id})</option>)}</select>
       <p className="text-sm">{t('Total recorded')}: <b className="tabular-nums">{money(list.reduce((s, p) => s + Number(p.amount), 0))}</b></p>
     </div>
-    <Card><PaymentTable payments={list} showWorker /></Card>
+    <Card><PaymentTable query={id ? { workerId: id } : {}} showWorker /></Card>
   </>;
 }

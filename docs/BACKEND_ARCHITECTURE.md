@@ -40,7 +40,7 @@ Browser ──► Next.js (:3000, /api/v1/* rewrite) ──► NestJS (:4000, /a
 | `config/env.ts` | Validated environment (class-validator). The app refuses to boot on an invalid value. |
 | `database/` | `PrismaService` (PrismaClient + `PrismaPg` adapter, `tx()` helper for interactive transactions); company and sample data used by the seed and sample reset. |
 | `common/` | Envelope helpers (`ok`, `paginated`), `ListQueryDto` + `parseSort`, the exception filter, the request-log interceptor, decorators (`@Public`, `@RequirePermissions`, `@CurrentUser`, rate-limit markers), guards, `enums.ts` (wire ⇄ Prisma enum maps), `dates.ts` (`todayIn`, date-only parsing), `clock.ts` (injectable clock for tests), `like.ts` (LIKE escaping), `image.ts` (magic-byte sniffing), shared worker validators. |
-| `auth/` | Login, refresh rotation, logout, logout-all, change password, forgot/reset password, `JwtAuthGuard`, `PasswordService` (Argon2id), `TokenService` (refresh tokens + grace cache), mailer (console or SMTP). |
+| `auth/` | Login, refresh rotation, logout, logout-all, change password, forgot/reset password, `JwtAuthGuard`, `PasswordService` (Argon2id), `TokenService` (refresh tokens + grace cache), mailer (SMTP; console in development; disabled in production without SMTP). |
 | `roles/` | Permission keys and role grants (`permissions.ts`), `PermissionsGuard`, `GET /roles`. |
 | `users/` | User administration (Admin). |
 | `audit/` | `AuditService.record(tx, …)` (same transaction as the change), `GET /audit`, recent-activity scopes. |
@@ -110,17 +110,18 @@ Configured once in `app.setup.ts` (shared by `main.ts` and the e2e harness, so t
 | `DATABASE_URL` | (required) | `postgresql://kafala_app:…@127.0.0.1:5440/kafala` |
 | `TEST_DATABASE_URL` | – | `kafala_test`. Used by `npm run test:e2e`; Playwright derives `kafala_e2e` from it. |
 | `SHADOW_DATABASE_URL` | – | `kafala_shadow`, for `prisma migrate dev` (the role has no CREATEDB) |
-| `JWT_ACCESS_SECRET` | (required, ≥ 32 chars) | HS256 signing key |
+| `JWT_ACCESS_SECRET` | (required, ≥ 32 chars; ≥ 64 and no `CHANGE_ME` in production) | HS256 signing key |
 | `JWT_ACCESS_TTL` | `15m` | access token lifetime |
-| `REFRESH_COOKIE_SECURE` | (required) | `true` in production (HTTPS) |
+| `REFRESH_COOKIE_SECURE` | (required) | must be `true` in production (HTTPS); the API refuses to start otherwise |
 | `CORS_ORIGINS` | (required) | comma-separated |
 | `APP_TIMEZONE` | `Asia/Riyadh` | must be a valid IANA zone |
 | `ALLOW_SAMPLE_RESET` | (required) | sample reset also needs `NODE_ENV` ≠ `production` |
 | `PORT` | `4000` | |
+| `HOST` | `127.0.0.1` in production, else every interface | interface the API listens on |
 | `THROTTLE_LIMIT` / `LOGIN_THROTTLE_LIMIT` | `100` / `5` | per minute |
 | `TRUST_PROXY` | `0` | hop count, e.g. `1` behind one Nginx; never `true` |
-| `APP_URL` | `http://localhost:3000` | base of password-reset links |
-| `SMTP_URL` / `MAIL_FROM` | unset / `Kafala <no-reply@localhost>` | without SMTP, reset links are written to the log |
+| `APP_URL` | `http://localhost:3000` | base of password-reset links; must be `https://` in production |
+| `SMTP_URL` / `MAIL_FROM` | unset / `Kafala <no-reply@localhost>` | without SMTP: development logs the reset link; production sends nothing and logs no link |
 | `NODE_ENV` | – | `production` disables Swagger (unless `SWAGGER=true`) and sample reset |
 | `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` / `SEED_ADMIN_NAME` | – | read only by `npm run db:seed` |
 

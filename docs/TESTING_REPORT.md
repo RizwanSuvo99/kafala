@@ -1,15 +1,15 @@
 # Testing Report
 
-Last updated: 2026-12-15 (Task 35, branch `feat/fullstack`).
+Last updated: 2026-12-15 (final review fixes, branch `feat/fullstack`).
 
 ## Suite counts
 
 | Suite | Command | Database | Result |
 |---|---|---|---|
-| Backend unit (Vitest) | `cd backend && npm test` | none | 69 passed (14 files) |
-| Backend e2e (Vitest + supertest) | `cd backend && npm run test:e2e` | `kafala_test` | 398 passed (19 files) |
+| Backend unit (Vitest) | `cd backend && npm test` | none | 81 passed (15 files) |
+| Backend e2e (Vitest + supertest) | `cd backend && npm run test:e2e` | `kafala_test` | 412 passed (20 files) |
 | Frontend node tests | `npm test` (first half: `node --test tests/*.test.js`) | none | 4 passed |
-| Frontend unit/component (Vitest + jsdom) | `npm test` (second half: `vitest run`) | none | 240 passed (24 files) |
+| Frontend unit/component (Vitest + jsdom) | `npm test` (second half: `vitest run`) | none | 245 passed (24 files) |
 | End-to-end (Playwright, Chromium) | `npm run test:e2e` | `kafala_e2e` | 30 passed (9 spec files) |
 
 Playwright HTML report: `playwright-report/index.html` (git-ignored; open with `npx playwright show-report`).
@@ -32,7 +32,26 @@ The suites cannot collide:
 
 Stop `npm run dev:all` first, because Next 16 allows one `next dev` per project directory.
 
-Final run (Task 35, 2026-12-15, after the pg@9 fix): exit code 0.
+Final run (final review fixes, 2026-12-15): exit code 0.
+
+```
+backend unit      Test Files  15 passed (15)   Tests  81 passed (81)    Duration 3.27s
+backend e2e       Test Files  20 passed (20)   Tests  412 passed (412)  Duration 154.16s
+frontend node     # pass 4   # fail 0
+frontend vitest   Test Files  24 passed (24)   Tests  245 passed (245)  Duration 8.36s
+playwright        30 passed (1.7m)
+```
+
+New tests from the final review: `mailer.spec.ts` (no log line contains `token=` in production without SMTP),
+production env checks in `common.spec.ts`, `settings.service.spec.ts` (`resetEmailEnabled`, `hasSampleData`),
+`archived-scope.e2e-spec.ts` (archived workers' payments/expenses: lists, totals vs dashboard/reports, Admin
+`workerId` exception, 404 by id, void 409, restore), sample-reset lock order (reproduces the old deadlock), 413/400
+body errors and the query-free request log (`health.e2e-spec.ts`), empty `PATCH /company`, `GET /settings`
+`hasSampleData`, public `GET /auth/forgot-password`, the RBAC matrix `< 500` check, the forgot-password page message and
+the app-wide sample banner (frontend). Playwright toast assertions now filter `role=status` by text, because Next's
+dev "Rendering..." indicator is also a `role=status` element (one run failed on that strict-mode clash).
+
+Previous run (Task 35, after the pg@9 fix): exit code 0.
 
 ```
 backend unit      Test Files  14 passed (14)   Tests  69 passed (69)    Duration 2.32s
@@ -90,5 +109,8 @@ inside transactions.
 | 4 | full suite | 30 passed (1.8 min) |
 | 5 | full suite after the review tightening (HTML report kept) | 30 passed (1.8 min) |
 | 6 | full suite inside `npm run test:all` (Task 35, after the pg@9 fix) | 30 passed (2.2 min) |
+| 7 | full suite inside `npm run test:all` (final review fixes) | 29 passed, 1 failed: strict-mode clash of `getByRole('status')` with Next's dev indicator |
+| 8 | workers + admin + expenses, `--repeat-each=2`, after the locator fix | 20 passed (1.9 min) |
+| 9 | full suite inside `npm run test:all` (final review fixes) | 30 passed (1.7 min) |
 
-No flaky tests were seen in these runs.
+Apart from run 7 (fixed by a stricter locator), no flaky tests were seen in these runs.

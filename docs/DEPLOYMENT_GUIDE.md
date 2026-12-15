@@ -48,6 +48,7 @@ APP_URL=https://kafala.example.com
 APP_TIMEZONE=Asia/Riyadh
 ALLOW_SAMPLE_RESET=false
 PORT=4000
+HOST=127.0.0.1
 TRUST_PROXY=1
 SMTP_URL=smtps://user:pass@smtp.example.com:465
 MAIL_FROM="Kafala <no-reply@kafala.example.com>"
@@ -56,10 +57,19 @@ SEED_ADMIN_PASSWORD=
 ```
 
 - `NODE_ENV=production` disables Swagger (set `SWAGGER=true` only if needed) and sample reset.
-- `REFRESH_COOKIE_SECURE=true` is required over HTTPS.
+- With `NODE_ENV=production` the API refuses to start, with one error line per problem, when:
+  - `JWT_ACCESS_SECRET` still contains `CHANGE_ME` (the `.env.example` value) or is shorter than 64 characters
+    (`openssl rand -hex 32` prints 64 hex characters);
+  - `REFRESH_COOKIE_SECURE` is not `true`;
+  - `APP_URL` does not start with `https://`.
+- `HOST` is the interface the API listens on. It defaults to `127.0.0.1` when `NODE_ENV=production`, so only Nginx on
+  the same server can reach port 4000 and nobody can call it directly with a forged `X-Forwarded-For`. Outside
+  production it defaults to every interface. Set it explicitly only if the proxy runs on another host (and firewall it).
 - `TRUST_PROXY=1` gives per-client rate limits and real IPs in the audit log behind one Nginx.
-- Without `SMTP_URL`, password-reset links are written to the API log (journald). Either configure SMTP, or restrict who
-  can read the logs.
+- Without `SMTP_URL`, production sends **no** password-reset email and never writes the link or the token to the log.
+  The API logs one warning at startup, and each request logs only "Password reset requested for <email>; no SMTP
+  configured". The forgot-password page then says "Ask an administrator for a reset link."; an admin creates one under
+  Users (`POST /users/:id/reset-password-link`). Outside production the link is written to the log for development.
 - `TEST_DATABASE_URL` and `SHADOW_DATABASE_URL` are not needed in production.
 
 `/srv/kafala/app/.env.local`: `API_ORIGIN=http://127.0.0.1:4000`. This is only used if a request reaches Next's
@@ -229,6 +239,30 @@ Root crontab (`sudo crontab -e`), every night at 02:30 server time:
 30 2 * * * /usr/local/sbin/kafala-backup.sh >> /var/log/kafala-backup.log 2>&1
 ```
 
+### Nightly token cleanup
+
+Expired sessions and used reset links are never needed again, and a refresh-token row is written on every refresh. Delete
+them nightly, as the app role `kafala_app` (it owns the tables; no superuser needed). A refresh token lives 7 days, so a
+row revoked more than 7 days ago has also expired: reuse detection is unaffected.
+
+`/usr/local/sbin/kafala-token-cleanup.sh` (owner root, mode 700):
+```bash
+#!/bin/sh
+set -eu
+docker exec kafala-postgres psql -U kafala_app -d kafala -v ON_ERROR_STOP=1 -c "
+DELETE FROM refresh_tokens
+ WHERE expires_at < now() - interval '7 days'
+    OR revoked_at < now() - interval '7 days';
+DELETE FROM password_reset_tokens
+ WHERE used_at IS NOT NULL
+    OR expires_at < now();"
+```
+
+Add it to the root crontab next to the backup, after it (02:45):
+```
+45 2 * * * /usr/local/sbin/kafala-token-cleanup.sh >> /var/log/kafala-backup.log 2>&1
+```
+
 - Copy `/var/backups/kafala` off the server, encrypted (e.g. `restic` or `rclone` with encryption). A backup on the same
   disk does not survive the loss of that disk.
 - Check `kafala-backup.log` and the dump sizes weekly.
@@ -289,8 +323,8 @@ store real records, check each item:
   export and `GET /workers/:id` cover access.
 - [ ] **Breach response.** A plan exists: who to notify, how fast (the PDPL Implementing Regulations require notifying
   SDAIA within 72 hours of becoming aware), how to rotate secrets, and how to restore from backup.
-- [ ] **Logs.** API logs contain user ids and paths, never bodies. Without SMTP, they contain reset links, so restrict
-  access or configure SMTP. Limit journald retention.
+- [ ] **Logs.** API logs contain user ids and paths (never query strings or bodies, so search terms such as names or
+  Iqama numbers stay out). Reset links are never logged in production. Limit journald retention.
 - [ ] **Test data.** No real personal data in `kafala_test` or `kafala_e2e`, or on developer machines.
 - [ ] **Scope disclaimer.** The app keeps internal records only. It does not carry out or confirm a Kafala transfer, and
   it is not connected to Muqeem, Qiwa, Absher, GOSI or Mudad.

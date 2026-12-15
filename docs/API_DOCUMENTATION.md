@@ -46,6 +46,10 @@ error codes are:
 
 Unknown query or body properties are rejected with a 400.
 
+**Body errors.** A JSON body over the default limit gets `413 PAYLOAD_TOO_LARGE` "The request is too large."; malformed
+JSON gets `400 BAD_REQUEST` "The request body is not valid JSON." The photo upload (150 KB) and `POST /admin/import`
+(20 MB) keep their own limits and messages.
+
 **Values.**
 
 - Dates are `YYYY-MM-DD`, and money is a JSON number in SAR with at most 2 decimals.
@@ -68,7 +72,8 @@ Unknown query or body properties are rejected with a 400.
 | GET | `/auth/me` | signed in | `{ id, email, fullName, role, permissions[], mustChangePassword, language }` |
 | PATCH | `/auth/me/preferences` | signed in | `{ language: 'en'\|'ar' }` → the updated user |
 | POST | `/auth/change-password` | signed in, 5/min | `{ currentPassword, newPassword }` (10–128 characters, letters and digits) → 204 + a new refresh cookie. Other sessions end. |
-| POST | `/auth/forgot-password` | public, 5/min | `{ email }` → always `202 { ok: true }`. A link is sent (or logged) only if an active user exists. |
+| GET | `/auth/forgot-password` | public | `{ resetEmailEnabled }`: `false` in production without `SMTP_URL` (no email is sent; the page says to ask an administrator). The same for every caller. |
+| POST | `/auth/forgot-password` | public, 5/min | `{ email }` → always `202 { ok: true }`. A link is sent only if an active user exists: by SMTP, or written to the log outside production. In production without SMTP nothing is sent or logged. |
 | POST | `/auth/reset-password` | public, 5/min | `{ token, newPassword }` → 204. Errors: `400 fields.token 'This reset link is invalid or has expired.'` |
 
 ```bash
@@ -98,9 +103,9 @@ curl -s -b jar -c jar -X POST -H 'X-Requested-With: kafala' http://localhost:400
 
 | Method | Path | Access | Notes |
 |---|---|---|---|
-| GET | `/company` | signed in | `{ name, type, unifiedNumber }` |
-| PATCH | `/company` | `company:update` | Any of `name` (2–200), `type` (2–100), `unifiedNumber` (`^7\d{9}$`) |
-| GET | `/settings` | signed in | `{ installmentAmount: 6000, iqamaAlertDays: 90, sampleResetEnabled }` |
+| GET | `/company` | `company:read` (every role) | `{ name, type, unifiedNumber }` |
+| PATCH | `/company` | `company:update` | Any of `name` (2–200), `type` (2–100), `unifiedNumber` (`^7\d{9}$`). An empty or unchanged body returns the current values and writes no audit row. |
+| GET | `/settings` | signed in | `{ installmentAmount: 6000, iqamaAlertDays: 90, sampleResetEnabled, resetEmailEnabled, hasSampleData }`. `hasSampleData`: any non-archived worker marked as sample data (the app-wide banner). |
 | GET | `/nationalities` | signed in | `[{ code: 'BD', label: 'Bangladesh', adjective: 'Bangladeshi', slug: 'bangladesh' }, …]` in display order |
 
 ## Workers
@@ -141,11 +146,11 @@ curl -s -H "Authorization: Bearer $T" 'http://localhost:4000/api/v1/workers?nati
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| GET | `/payments` | `payments:read` | `workerId` (uuid or code), `from`, `to`, `method`, `includeVoided=true`, `q` (reference contains or exact code), `sort` `date` (default `-date`) or `amount`. `meta.totalAmount` is the sum of the non-voided matches. |
-| GET | `/payments/:idOrCode` | `payments:read` | |
+| GET | `/payments` | `payments:read` | `workerId` (uuid or code), `from`, `to`, `method`, `includeVoided=true`, `q` (reference contains or exact code), `sort` `date` (default `-date`) or `amount`. `meta.totalAmount` is the sum of the non-voided matches. Archived workers' payments are excluded (rows and total), except for a `workerId` naming an archived worker when the caller has `workers:restore`. |
+| GET | `/payments/:idOrCode` | `payments:read` | 404 for an archived worker's payment without `workers:restore`. |
 | POST | `/payments` | `payments:create` | `{ workerId, amount, date, method, reference?, note? }` → 201. Optional header `Idempotency-Key: <uuid>`: a replay returns the stored payment with `Idempotent-Replayed: true`; the same key with a different body or user → 409. Over the remaining balance → `400 fields.amount`; a date after today (Asia/Riyadh) → `400 fields.date`; archived worker → 409. |
-| PATCH | `/payments/:idOrCode` | `payments:update` | Any of `amount`, `date`, `method`, `reference`, `note` (the worker cannot change). The balance check excludes this payment. Voided → 409. |
-| POST | `/payments/:idOrCode/void` | `payments:void` | `{ reason }` (3–300 characters) → 200. Already voided → 409. |
+| PATCH | `/payments/:idOrCode` | `payments:update` | Any of `amount`, `date`, `method`, `reference`, `note` (the worker cannot change). The balance check excludes this payment. Voided or archived worker → 409. |
+| POST | `/payments/:idOrCode/void` | `payments:void` | `{ reason }` (3–300 characters) → 200. Already voided → 409; archived worker → 409 "This worker is archived." (as edit). |
 
 ```bash
 curl -s -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
@@ -158,11 +163,11 @@ curl -s -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| GET | `/expenses` | `expenses:read` | `workerId`, `category`, `status`, `from`, `to`, `sort` `date` (default `-date`) or `amount`. `meta.totalAmount`. Deleted expenses are never listed. |
-| GET | `/expenses/:idOrCode` | `expenses:read` | |
+| GET | `/expenses` | `expenses:read` | `workerId`, `category`, `status`, `from`, `to`, `sort` `date` (default `-date`) or `amount`. `meta.totalAmount`. Deleted expenses are never listed. Archived workers' expenses are excluded (rows and total), except for a `workerId` naming an archived worker when the caller has `workers:restore`. |
+| GET | `/expenses/:idOrCode` | `expenses:read` | 404 for an archived worker's expense without `workers:restore`. |
 | POST | `/expenses` | `expenses:create` | `{ workerId, category, amount, date, status, note? }` → 201. Archived worker → 409. |
-| PATCH | `/expenses/:idOrCode` | `expenses:update` | Any field except `workerId` (e.g. Planned → Paid) |
-| DELETE | `/expenses/:idOrCode` | `expenses:delete` | Soft delete → 204 |
+| PATCH | `/expenses/:idOrCode` | `expenses:update` | Any field except `workerId` (e.g. Planned → Paid). Allowed on an archived worker's expense (ruling: settling an existing company cost does not change the worker's balance; payments, which do, are frozen instead). |
+| DELETE | `/expenses/:idOrCode` | `expenses:delete` | Soft delete → 204. Allowed on an archived worker's expense (same ruling). |
 
 ## Dashboard and reports
 

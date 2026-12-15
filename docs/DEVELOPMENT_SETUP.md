@@ -89,7 +89,7 @@ password change: 10 to 128 characters, with letters and digits.
 
 - Swagger UI: http://localhost:4000/api/docs (it is off in production unless `SWAGGER=true`).
 - Health: http://localhost:4000/api/v1/health returns `{"data":{"status":"ok","db":"up"}}`.
-- Password reset links are written to the API log unless `SMTP_URL` is set.
+- Password reset links are written to the API log unless `SMTP_URL` is set (development only; production never logs them).
 
 You can also run the parts separately: `docker compose up -d db`, `npm --prefix backend run start:dev`, `npm run dev`.
 

@@ -36,6 +36,11 @@
 - On every request, `JwtAuthGuard` verifies the JWT and then loads the user. It rejects the token unless the user is
   `ACTIVE` and `tv` equals `token_version`. So disabling a user, "log out everywhere", a password change or a reset
   takes effect on the next request, not when the token expires.
+- **Production config checks.** With `NODE_ENV=production` the API refuses to start if `JWT_ACCESS_SECRET` contains
+  `CHANGE_ME` or is shorter than 64 characters (`openssl rand -hex 32`), if `REFRESH_COOKIE_SECURE` is not `true`, or
+  if `APP_URL` is not `https://`. A copied `.env.example` therefore cannot reach production.
+- **Token cleanup.** Expired or long-revoked refresh tokens and used or expired reset tokens are deleted by a nightly
+  SQL job (`DEPLOYMENT_GUIDE.md` §7).
 - **Rotation.** Each `POST /auth/refresh` revokes the presented token and issues a successor in the same family
   (`replaced_by_id`).
 - **Reuse detection.** Presenting an already-rotated token more than 10 s after its rotation revokes the whole family and
@@ -64,7 +69,12 @@
 - `POST /auth/forgot-password` always answers 202. For an **active** user, it creates a single-use reset token (SHA-256
   stored, 1 hour) and sends `APP_URL/reset-password?token=…` through the mailer:
   - SMTP when `SMTP_URL` is set;
-  - otherwise the link is **written to the API log**. Production must set `SMTP_URL`, or treat the logs as secret.
+  - in production without `SMTP_URL`: **nothing is sent and nothing secret is logged** (`DisabledMailer`). The log gets
+    one warning at startup and, per request, only "Password reset requested for <email>; no SMTP configured…", never
+    the link or the token. `GET /settings` (signed in) and the public `GET /auth/forgot-password` return
+    `resetEmailEnabled: false`, and the forgot-password page shows "Ask an administrator for a reset link." The 202
+    from `POST /auth/forgot-password` is unchanged, so it still reveals nothing about which emails exist;
+  - outside production without `SMTP_URL` (development, tests): the link is written to the API log (`ConsoleMailer`).
 - Admins can also create a link from the Users page (`POST /users/:id/reset-password-link`) and hand it over.
 - `POST /auth/reset-password` sets the new password and marks the token used. It also invalidates the user's other
   outstanding reset tokens, bumps `token_version`, revokes refresh tokens, and clears the lockout and
@@ -94,6 +104,10 @@ Field-level rules inside routes:
 - `POST`/`PATCH /workers` reject `amount` without `workers:update-amount` and `record` without `workers:verify`.
 - An edit by a user without `workers:verify` resets a verified record to `entered`.
 - `GET /workers?archived=true` and archived workers' details need `workers:restore`.
+- The same rule covers an archived worker's payments and expenses: they are left out of `GET /payments`,
+  `GET /expenses` and their `meta.totalAmount`, and `GET /payments/:id` / `GET /expenses/:id` answer 404, unless the
+  caller has `workers:restore` (then a `workerId` filter naming the archived worker, or the id, shows them).
+- `GET /company` requires `company:read` (every role holds it).
 - `GET /workers/:id/activity` strips `changes` and `ip` without `audit:read`.
 - At least one active admin must remain: demoting or disabling the last one → 409.
 
@@ -130,4 +144,10 @@ checks every protected route for every role, plus anonymous access. The frontend
   `connect-src 'self'`, `frame-ancestors 'none'`.
 - Photos are uploaded as raw bytes, and their magic bytes are checked (JPEG, PNG, WebP). They are served only to
   signed-in users with `workers:read`. Imported photos must be `data:image/(jpeg|png|webp);base64,` URLs.
-- Strict DTO validation: unknown fields are rejected, and every message comes from a fixed list.
+- Strict DTO validation: unknown fields are rejected, and every message comes from a fixed list. An oversized JSON body
+  gets 413 "The request is too large." and malformed JSON gets 400 "The request body is not valid JSON." (never the
+  parser's own text).
+- The request log records method, path (no query string), status, duration and user id: search terms such as names
+  and Iqama numbers never reach it.
+- In production the API listens on `HOST=127.0.0.1` by default, so `X-Forwarded-For` can only come from the local
+  proxy.
